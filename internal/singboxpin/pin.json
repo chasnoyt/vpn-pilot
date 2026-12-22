@@ -1,0 +1,13 @@
+{
+  "version": "1.11.15",
+  "release_base": "https://github.com/SagerNet/sing-box/releases/download",
+  "assets": {
+    "windows-amd64": {
+      "archive": "sing-box-1.11.15-windows-amd64.zip",
+      "archive_sha256": "9ACBDA81D7A9A93D8D0616990CF8B804523ADFCD0215D11A2DD9370746D2BE28",
+      "archive_size": 12467235,
+      "exe_sha256": "6FE4AF11BF4FD485E0E454D7C060CB5ECE29A2839A78FFB53759CE4DD6645161",
+      "license_sha256": "650D5E3B99A446FB38E820FA87A49562E0C79EAB868FFF58618AC487A58E554C"
+    }
+  }
+}

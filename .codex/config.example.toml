@@ -1,0 +1,35 @@
+# scripts/install-codex-tools.ps1 creates .codex/config.toml from this file and replaces
+# %USERPROFILE% with your profile path; copying it by hand, replace it yourself.
+# The local config.toml file is intentionally gitignored.
+
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+default_permissions = "settings_local"
+web_search = "live"
+
+[permissions.settings_local.filesystem]
+glob_scan_max_depth = 3
+"C:\\tmp" = "read"
+"C:\\Program Files\\Go\\bin" = "read"
+"%USERPROFILE%\\go" = "read"
+"%USERPROFILE%\\AppData\\Local\\go-build" = "write"
+"%USERPROFILE%\\go\\bin" = "read"
+"%USERPROFILE%\\.local\\bin" = "read"
+"C:\\ProgramData\\chocolatey\\bin" = "read"
+"C:\\Program Files\\Git\\cmd" = "read"
+"C:\\Program Files\\GitHub CLI" = "read"
+"C:\\Program Files\\PowerShell\\7" = "read"
+
+[permissions.settings_local.filesystem.":project_roots"]
+"." = "write"
+# Codex only accepts exact paths or a trailing "/**" subtree here.
+# Bare extension globs (*.key, *.pem, .env.*) are rejected by the parser
+# ("only supports deny ... use an exact path or trailing /**"), so the
+# .env family is enumerated and key/cert material is denied by subtree.
+".env" = "deny"
+".env.local" = "deny"
+".env.production" = "deny"
+".env.development" = "deny"
+"secrets/**" = "deny"
+"certs/**" = "deny"
+"keys/**" = "deny"

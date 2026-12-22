@@ -1,0 +1,13 @@
+{
+  "_comment": "Site pack: the values of one installation, kept out of the repository (scripts/lib/site.ps1). Copy this file to site.local/site.json (gitignored) or to $env:VPN_PILOT_SITE/site.json and fill in your own values; a script that needs a key and finds none says which key. Addresses here are documentation ranges (RFC 5737) and names are corp.example.",
+
+  "corp_dns_server": "10.0.0.53",
+  "corp_dns_server_note": "dev-recover-openvpn.ps1 -DnsServer default: the internal resolver the OpenVPN tunnel pushes",
+  "corp_test_name": "intranet.corp.example",
+  "corp_test_name_note": "dev-recover-openvpn.ps1 -TestName default: an internal name that resolver must answer",
+  "build_simplewall_hook": "",
+  "doctor_bridge_task_name": "",
+  "doctor_bridge_task_path": "",
+  "doctor_bridge_log_dir": "",
+  "doctor_bridge_daemonctl": ""
+}

@@ -1,0 +1,108 @@
+# ── Build artifacts ────────────────────────────────────────────────
+*.exe
+*.exe~
+*.out
+*.test
+coverage.out
+*.cover
+*.prof
+
+# Local Go build cache (project-local override of GOCACHE)
+.gocache/
+.codex/gocache/
+.codex/gotmp/
+.codex/verify-release/
+.build/
+
+# ── Runtime / generated data ───────────────────────────────────────
+# User config is live state, not source. config.example.yaml is the source.
+# config.<variant>.yaml are user underlay variants (e.g. config.v2rayn.yaml).
+config.yaml
+config.*.yaml
+!config.example.yaml
+config.yaml.bak.*
+config.*.yaml.bak.*
+config.backups/
+
+# Generated sing-box artifacts (auto mode produces effective.json each
+# start; manual mode user-owns config.json). Both are runtime, not source.
+singbox.config.json
+sing-box.effective.json
+sing-box/
+
+# Generated UI-model HTML snapshot (dev/preview artifact, not source)
+docs/dev/ui-model.html
+
+# ── Karing TUN guard runtime ──────────────────────────────────────
+# Lock file is process-lifetime state; log is append-only diagnostic.
+bin/.karing-tun-guard.lock
+bin/karing-guard.log
+bin/.dns-cleanup.lock
+
+# ── Startup config menu state ─────────────────────────────────────
+# Aliases per config file + which config was last selected/verified. Local
+# machine state (it names absolute paths), written by the supervisor.
+bin/configs.json
+bin/.last-config.json
+# Site pack: the values of this installation (hosts, addresses, corp names, own list
+# additions) - scripts/lib/site.ps1. site.example/ stays tracked. Pre-2026-10-30 location
+# scripts/ru-exit.site.json (and its renamed copies) stays ignored too.
+site.local/
+scripts/ru-exit.site.json*
+# Published port map (internal/leakwatch): which local ports are the pilot's and
+# which belong to an underlay. Regenerated at every start from the live config,
+# so it is machine state, not source — external tooling reads it instead of
+# hard-coding a port number.
+bin/ports.json
+# Supervisor self-profiles (internal/orchestrator/selfperf.go): CPU, goroutine
+# and allocation captures taken on a CPU storm or on a capture.request file.
+bin/profiles/
+
+# ── Crash-recovery journal (B26) ──────────────────────────────────
+journal.jsonl
+
+# ── B93 quarantine (root junk moved here pending manual deletion) ──
+.trash-b93/
+
+# ── Logs ───────────────────────────────────────────────────────────
+*.log
+*.log.prev
+watchdog-crash.log
+
+# ── OS / shell crash dumps ────────────────────────────────────────
+*.stackdump
+bash.exe.stackdump
+
+# ── Temp / backup files ───────────────────────────────────────────
+*.tmp
+*.bak
+*~
+*.swp
+*.swo
+
+# ── User-local scratch ────────────────────────────────────────────
+.local/
+
+# ── Windows shortcuts / media accidentally placed in repo ─────────
+*.lnk
+*.mp4
+photo_*.png
+photo_*.jpg
+
+# ── Editor / IDE ──────────────────────────────────────────────────
+.idea/
+.vscode/
+*.iml
+.codex/*
+!.codex/
+!.codex/README.md
+!.codex/config.example.toml
+
+# ── OS metadata ───────────────────────────────────────────────────
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.DS_Store
+
+# Release assets produced by scripts/release.ps1 (B128)
+/dist/

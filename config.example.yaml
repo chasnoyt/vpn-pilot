@@ -1,0 +1,747 @@
+# Config schema version. Stamped by the wizard on save; lets future releases
+# migrate older configs safely. Leave as-is unless told otherwise.
+version: 1
+
+singbox:
+  # path is optional. When empty, the supervisor auto-detects a bundled sing-box at
+  # ./sing-box/sing-box.exe next to watchdog.exe (or in cwd). That is the default
+  # release layout — unzip the archive and go. Run scripts/fetch-singbox.ps1 to
+  # populate ./sing-box/ locally. Override only if you keep sing-box elsewhere.
+  # path: "C:/Program Files/sing-box/sing-box.exe"
+
+  # Config mode: auto | manual.
+  #   auto   — supervisor generates sing-box JSON from this YAML before each
+  #            start (default/base mode, including first init). With no
+  #            clients/profiles yet, it generates a direct-only bootstrap.
+  #   manual — user owns sing-box JSON; set `config:` below. Use for advanced
+  #            sing-box configs the YAML schema does not cover (see overrides
+  #            escape hatch first).
+  config_mode: auto
+
+  # auto-only: where the generator writes the rendered sing-box JSON.
+  # The file is regenerated on every sing-box start and on profile switch;
+  # hand-edits get overwritten. Default: ./sing-box/sing-box.effective.json.
+  # effective_path: "./sing-box/sing-box.effective.json"
+
+  # auto-only: how a profile switch is applied to sing-box.
+  #   restart — (default) regenerate effective.json for the new profile and
+  #             restart sing-box (TUN teardown, a few seconds of downtime).
+  #   hot     — generate ONE config covering all profiles (union of their
+  #             clients) plus a `pilot-egress` selector outbound as
+  #             route.final; switching flips the selector via the loopback
+  #             clash_api, so sing-box keeps running and the TUN stays up.
+  #             Requires clash_api enabled (it is by default). Existing
+  #             connections are interrupted on switch so the new egress
+  #             applies immediately. If the flip fails, the supervisor falls
+  #             back to the restart path automatically.
+  # profile_switch: restart
+
+  # manual-only: path to the user's hand-maintained sing-box JSON.
+  # config: "./sing-box/config.json"
+
+  # Single TUN interface name owned by sing-box. Stale-cleanup target before
+  # every start.
+  #   auto   — required; same name lands in inbounds[type=tun].interface_name.
+  #   manual — IGNORED (cleanup name is parsed from the user JSON).
+  tun_interface: "VPN Pilot (sing-box-tun)"
+
+  # Auto-only TUN strict_route. Default: true for all auto configs. It helps
+  # prevent Windows multihomed DNS leakage, but may break some edge apps; set
+  # false to opt out.
+  # tun_strict_route: true
+
+  # Auto-only TUN network stack: system | gvisor | mixed. Default: system
+  # (sing-box's own default is mixed).
+  # With `system`, every TCP flow entering the TUN reaches sing-box as an
+  # INBOUND connection on the TUN adapter, so it is subject to the Windows
+  # Firewall profile that adapter sits in (a TUN lands in Public). If that
+  # profile is set to "Block all incoming connections, including those in the
+  # list of allowed apps", TCP through the tunnel never connects while UDP
+  # keeps working — the doctor names this as the cause of its "tun.tcp"
+  # finding. `mixed` keeps TCP inside sing-box (gvisor) and is immune to it;
+  # see USERGUIDE.md#tun-tcp-dead for the alternatives.
+  # tun_stack: system
+
+  # Auto-only route_address for generated sing-box TUN. Omitted/null defaults to
+  # IPv4 split-default /1 routes so sing-box wins against competing 0.0.0.0/0
+  # VPN defaults without background route reconciliation. Set [] to omit
+  # route_address, or provide custom CIDRs.
+  # tun_route_address:
+  #   - "0.0.0.0/1"
+  #   - "128.0.0.0/1"
+
+  # Auto-only. CIDRs the TUN injector must NOT capture (auto_route builds no
+  # TUN route for them → the OS sends them via the physical gateway, bypassing
+  # sing-box). Use for VPN bootstrap endpoints (Cisco/OpenVPN server IPs) that
+  # would otherwise loopback-reject inside the TUN.
+  # tun_route_exclude_address:
+  #   - "203.0.113.10/32"      # corp VPN endpoint
+
+  # Auto-only. Admin/management SSH targets (your own VPS): the tunnel is not
+  # needed for them, and its instability (reconnect / node switch / process
+  # restart) tears admin sessions. Accepts bare IP (→ /32 / /128) or CIDR;
+  # folded into tun.route_exclude_address. Extend in this one place.
+  # admin_bypass_hosts:
+  #   - 198.51.100.191         # my-vps
+  #   - 2001:db8::1            # my-vps-v6
+
+  # Stale-TUN cleanup before sing-box start and after clean sing-box stop:
+  #   auto — exact-name PnP removal for the resolved sing-box TUN.
+  #   off  — skip cleanup entirely.
+  cleanup: auto
+
+  # sing-box runtime log level and watchdog handling for high-volume INFO traces.
+  # packet_log_policy:
+  #   drop      — default; suppress packet connection trace lines completely.
+  #   aggregate — diagnostic mode; summarize repeated packet connection lines.
+  #   pass      — deep debug; pass all sing-box packet logs through.
+  # dns_log_policy:
+  #   drop      — default; suppress dns: cached/exchanged trace lines completely.
+  #   aggregate — diagnostic mode; summarize noisy dns: cached/exchanged trace lines.
+  #   pass      — deep debug; pass all sing-box DNS trace logs through.
+  log_level: info
+  packet_log_policy: drop
+  dns_log_policy: drop
+
+  # Auto-only escape hatch for sing-box config bits this YAML does not
+  # natively express. Two layers, applied in order: typed append + RFC 6902
+  # JSON Patch.
+  # overrides:
+  #   extra_inbounds:
+  #     - { type: socks, listen: "127.0.0.1", listen_port: 1080 }
+  #   extra_outbounds:
+  #     # Target a raw outbound here from ordered routing.rules[].outbound /
+  #     # dns.servers[].via / non-default access_groups via `tag:<its-tag>`
+  #     # (e.g. outbound: tag:wg-extra). Ordered routing.rules win against
+  #     # process matches; extra_route_rules append at the tail and do not.
+  #     - { type: wireguard, tag: wg-extra, server: "10.0.0.1", server_port: 51820, ... }
+  #   extra_route_rules:
+  #     - { domain_suffix: [".example.com"], outbound: wg-extra }
+  #   extra_dns_rules:
+  #     - { domain_suffix: [".example.com"], server: dns-via-vpn }
+  #   patches:
+  #     - { op: replace, path: "/log/level", value: debug }
+  #     - { op: remove,  path: "/dns/rules/0" }
+
+# -----------------------------------------------------------------------------
+# VPN clients and profiles.
+#
+# clients: one entry per VPN client. key = unique short name used in profiles.
+# sing-box remains the routing owner; each client only supplies an underlay
+# check signal (adapter or local proxy port) that routes can use.
+# Three run_by values are supported:
+#
+#   user     — PRIMARY mode for clients that need interactive auth (AnyConnect,
+#              most OpenVPN). User launches the client in its native GUI; the
+#              supervisor only watches the adapter (tunnel) or port (proxy)
+#              and shows `hint` in the TUI "Actions needed" panel when that
+#              adapter/port is unavailable.
+#   cli      — supervisor invokes a CLI to connect/disconnect. Use only for
+#              clients with saved credentials (no interactive prompts).
+#   master   — supervisor runs the binary and restarts failed attempts. Use for
+#              silent clients without auth (AmneziaWG, Karing, OpenVPN with
+#              --auth-user-pass <file>).
+#
+# Two client types (LOAD-BEARING — drives validation + generator wiring):
+#
+#   tunnel — creates a network adapter, no SOCKS. Must declare `adapter`.
+#            Generator emits an outbound with `bind_interface: <adapter>`.
+#   proxy  — listens on a local TCP port, no adapter. Must declare `port`.
+#            Generator emits a SOCKS outbound on 127.0.0.1:<port>.
+#
+# kind (OPTIONAL, diagnostic-only): v2rayn | karing | hiddify | throne |
+#   happ | cisco | openvpn | amneziawg | generic. Used by doctor
+#   (role-conflict detection) and the wizard (preset matching, default copy).
+#   NEVER read by the generator, validator, or orchestrator. Empty == generic,
+#   never an error.
+#
+# hint: optional free-form text shown in the TUI when the adapter/port is
+# Down or Degraded. Tell the user what to do in plain language.
+# color: optional TUI accent for this client's row/block. Supported values:
+# Black, Red, Green, Yellow, Blue, Magenta, Cyan, White,
+# BrightBlack, BrightRed, BrightGreen, BrightYellow, BrightBlue,
+# BrightMagenta, BrightCyan, BrightWhite. Values are case-insensitive.
+# -----------------------------------------------------------------------------
+
+clients:
+  ac-corp:
+    run_by: user
+    type: tunnel
+    kind: cisco
+    color: green
+    adapter: "Cisco AnyConnect"
+    profile: "Corp VPN"
+    hint: "Open Cisco AnyConnect and connect to the \"Corp VPN\" profile."
+    wait_for_up: 60s
+    # Layer-2 opt-in: require OS FlagUp, not just adapter presence. Catches
+    # admin-disable / no-carrier / WFP block even when the adapter still shows
+    # up in net.Interfaces(). Default (unset) = layer-1 presence only.
+    adapter_watcher: true
+
+  # run_by=cli: the supervisor invokes a CLI to connect/disconnect, then uses
+  # the same adapter/port watcher as the source of truth for Up.
+  # Use only for saved credentials; OTP/password prompts belong in run_by=user.
+  # The CLI may report why an attempt failed (failure policy): exit 75 =
+  # "declined to try now", with an optional "retry-after=<seconds>" line on
+  # stdout, not counted as a failure; exit 77 = login rejected and exit 78 =
+  # tool misconfigured, both stop automatic attempts until a manual restart
+  # [n]. Any other non-zero exit is an ordinary failure.
+  # ac-corp-cli:
+  #   run_by: cli
+  #   type: tunnel
+  #   kind: cisco
+  #   color: green
+  #   adapter: "Cisco AnyConnect"
+  #   cli: "C:/Program Files (x86)/Cisco/Cisco AnyConnect Secure Mobility Client/vpncli.exe"
+  #   connect_args: ["connect", "{{profile}}"]
+  #   disconnect_args: ["disconnect"]
+  #   # reconnect_args drop the LIVE session before a reconnect (tunnel-health
+  #   # recovery, [n] on an Up client); empty = disconnect_args. Set it when
+  #   # disconnect_args only release the client and keep the session.
+  #   # reconnect_args: ["disconnect"]
+  #   profile: "Corp VPN"
+  #   wait_for_up: 30s
+  #   hint: "If the CLI cannot bring the VPN up, open AnyConnect and check the saved credentials."
+  #
+  # Cisco with a password + TOTP login: bin\cisco-login.exe answers the gateway
+  # by prompt label and, when the gateway requires a new password, generates,
+  # stores and uses one (docs/cisco-login.md). Account data lives in the store
+  # directory, never in this file.
+  # ac-corp-login:
+  #   run_by: cli
+  #   type: tunnel
+  #   kind: cisco
+  #   adapter: "Ethernet 2"
+  #   cli: 'C:\vpn-pilot\bin\cisco-login.exe'
+  #   connect_args: [connect, --store, 'D:\vpn\corp', --kill-ui, --detach]
+  #   disconnect_args: [disconnect, --store, 'D:\vpn\corp']
+  #   wait_for_up: 90s
+
+  ov-home:
+    run_by: user
+    type: tunnel
+    kind: openvpn
+    color: Yellow
+    adapter: "OV-Home"
+    adapter_watcher: true
+    profile: "home.ovpn"
+    hint: "Open OpenVPN GUI and connect the home.ovpn profile."
+    wait_for_up: 30s
+    # Fallback while this client is down (needs routing.on_client_down: block):
+    # its routes use another policy exit instead of rejecting, and names that
+    # split-resolve through dns.servers[].via: ov-home are answered by `dns`
+    # until the tunnel is back. `direct` is refused here for the same reason
+    # on_client_down has no direct value.
+    # on_down:
+    #   outbound: tag:home-exit   # via:<other client> | tag:<extra-outbound>
+    #   dns: public               # dns.servers[].tag reachable from that exit
+
+  # OpenVPN Connect v3 (the official OpenVPN Inc. client, not the community GUI).
+  # Same kind: openvpn (same protocol and .ovpn format), but the adapter has
+  # another name: TAP-Windows V9 for OpenVPN Connect, or DCO ("OpenVPN Data Channel
+  # Offload") when Enable DCO is on. Use the adapter NAME shown in Network
+  # Connections (Get-NetAdapter | Select Name). The automatic bypass (kind:
+  # openvpn covers OpenVPNConnect.exe and ovpnagent.exe) learns the agent's
+  # endpoints, so the sing-box TUN does not capture its channel to the server.
+  # ov-connect:
+  #   run_by: user
+  #   type: tunnel
+  #   kind: openvpn
+  #   color: Yellow
+  #   adapter: "OpenVPN Connect"
+  #   adapter_watcher: true
+  #   hint: "Open OpenVPN Connect, import the profile and connect."
+  #   wait_for_up: 45s
+
+  v2rayn-attached:
+    run_by: user
+    type: proxy
+    kind: v2rayn
+    color: blue
+    port: 10808
+    hint: "Start v2rayN and make sure SOCKS listens on 10808."
+    wait_for_up: 10s
+
+  # Happ (Xray-core GUI). run_by=user: you run it, the supervisor checks SOCKS.
+  # Default local ports: SOCKS5 10808 / HTTP 10809. Keep its TUN off, so
+  # sing-box stays the only routing owner and Happ works as an underlay
+  # proxy on 127.0.0.1:10808.
+  # happ-attached:
+  #   run_by: user
+  #   type: proxy
+  #   kind: happ
+  #   color: magenta
+  #   port: 10808
+  #   hint: "Start Happ, connect a profile and enable local SOCKS 10808 (TUN off)."
+  #   wait_for_up: 10s
+
+  # run_by=master: the supervisor starts the binary itself and restarts
+  # failed attempts.
+  # Up signal comes from the port/adapter watcher — process-alive alone doesn't
+  # count as Up, so a process that started but failed to bind 3067 is caught.
+  karing:
+    run_by: master
+    type: proxy
+    kind: karing
+    color: BrightBlue
+    path: "C:/karing/karing.exe"
+    port: 3067            # the local port the pilot dials for this client
+    # OPTIONAL. Other local ports the same client listens on. The pilot never
+    # dials them; they are declared so leakwatch can watch them, because each
+    # one is an exit from this machine that bypasses routing.rules entirely
+    # (Karing, for example, also exposes a direct-egress port and a rule-based
+    # port). Nothing can close such a port: loopback is not routed, so the TUN
+    # cannot intercept it, and Windows Firewall does not filter loopback at
+    # all. Watching it is the baseline control; ending the connections that use
+    # it is the only stronger one (leakwatch.enforce, off by default).
+    # sibling_ports: [3065, 3167]
+    stop: kill            # GUI-ish clients may ignore CTRL_BREAK — use kill.
+    shutdown_timeout: 5s
+    wait_for_up: 30s      # time budget for the child to come up before failure
+
+profiles:
+  corp:        [ac-corp]
+  home:        [ov-home]
+  corp-full:   [ac-corp, ov-home, karing]
+
+default_profile: home
+
+# -----------------------------------------------------------------------------
+# Access groups (auto-only): high-level split-routing bundles.
+#
+# A group keeps domains, IP/CIDRs, DNS servers, and the target underlay together.
+# The generator expands this into routing.rules[] and dns.servers/rules[] before
+# lower-level explicit rules below.
+# -----------------------------------------------------------------------------
+access_groups:
+  corporate:
+    via: ac-corp
+    domains:
+      - corp.example.com
+    ip_cidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+    dns:
+      servers:
+        - 10.1.1.1
+  public:
+    via: karing
+    default: true
+    dns:
+      servers:
+        - 1.1.1.1
+
+# -----------------------------------------------------------------------------
+# Routing policy (auto-only; rejected in manual mode).
+#
+# Order = priority. First matching rule wins.
+#   default       — direct | block | via:<client-name>
+#                   optional; when omitted, generator fallback is first tunnel,
+#                   then first proxy, then direct. NOTE: default egress cannot
+#                   be a tag:<extra-outbound> (the hot-switch selector carries
+#                   client outbounds only).
+#   rules[].match — domain_suffix | ip_cidr | geoip | process_name
+#                   NOTE: process_name is expensive. One such rule makes
+#                   sing-box 1.11 scan the OS socket table for every new
+#                   flow, which can cause CPU spikes. The generator itself
+#                   emits no process rules: the client bypass works through
+#                   learned endpoints (auto_process_bypass).
+#                   Prefer domain_suffix / ip_cidr.
+#   rules[].outbound — direct | block | via:<client-name> | tag:<extra-outbound>
+#                   tag:<name> targets a raw outbound declared in
+#                   singbox.overrides.extra_outbounds (e.g. "home-exit").
+#                   Unlike overrides.extra_route_rules (appended at the tail,
+#                   AFTER the auto client-endpoint bypass), an ordered
+#                   routing.rules entry can win against the bypass — use tag:
+#                   to force a destination through an override outbound.
+#
+# Routes through `via:ac-corp` materialise as outbound bind_interface (tunnel)
+# or SOCKS (proxy) under the hood — the YAML stays high-level.
+# The built-in DNS-plane head is not configurable: generated auto-mode JSON
+# always starts route.rules with (0) port-53 traffic to the TUN's own /30
+# hijacked into dns-out (the adapter advertises the TUN peer as its DNS
+# server — without this rule the storm guard black-holes the Windows
+# resolver's queries to it) and (1) the storm guard: svchost.exe/dnscache.exe
+# port 53 -> direct, before the generic tun-in DNS hijack and before all user
+# rules/overrides.
+# Doctor warns about policy overlaps where an earlier broad rule shadows a
+# later narrow rule with a different outbound, and about DNS via paths that do
+# not match overlapping domain routes.
+# -----------------------------------------------------------------------------
+routing:
+  # Auto-bootstrap is generated before user rules for OpenVPN/AnyConnect
+  # underlays discovered in standard profile locations. IP endpoints get direct
+  # ip_cidr route rules; domain endpoints also get direct DNS bootstrap rules.
+  auto_bootstrap: true
+  # What traffic aimed at a client does while that client's routing surface
+  # (proxy port / tunnel adapter) is down. Applies to every client, proxy and
+  # tunnel alike.
+  #
+  #   pass  (default) — the route keeps pointing at the dead client, so every
+  #                     connection fails at dial time and sing-box logs one
+  #                     error per attempt. Routing into a dead underlay is a
+  #                     signalled state, not a prevented one.
+  #   block           — fail closed: while the client is down, its routes reject
+  #                     immediately. No dial storm, and traffic never silently
+  #                     leaves policy. Restored automatically when the client
+  #                     comes back (2 confirming ticks down, instant on up).
+  #
+  # `block` needs clash_api enabled: the supervisor flips one
+  # `pilot-via-<client>` selector per client instead of restarting sing-box.
+  # For the DEFAULT egress client, block mode additionally arms two terminal
+  # drop layers (local rule-sets pilot-fail-closed.rules.json and
+  # pilot-fail-closed-dns.rules.json next to effective.json, toggled by the
+  # supervisor in lockstep, picked up live via fswatch): instead of every app
+  # seeing connect-then-reset and retrying at full speed, residue traffic is
+  # rejected at the routing layer (sing-box's built-in flood valve degrades
+  # to silent drops under retry storms) and residue DNS queries are silently
+  # dropped so resolvers pace themselves instead of spinning on instant
+  # SERVFAILs — that is what keeps sing-box CPU flat during an outage.
+  # Arming happens on the confirmed down verdict AND earlier, on a burst of
+  # in-band flow failures (self-expiring within seconds if the outage is not
+  # confirmed), which also covers the half-alive mode where the client's
+  # port still answers but its tunnel rejects everything.
+  # There is deliberately no `direct` value — falling back to the raw ISP link
+  # would send traffic you routed through a VPN out with your real IP.
+  # Per-client fallback to ANOTHER policy exit is `clients.<name>.on_down`
+  # (see the ov-home client above): the down member becomes that exit instead
+  # of block, and a per-client rule-set pilot-dnsfb-<client>.rules.json hands
+  # the client's split-DNS names to on_down.dns for the outage.
+  # on_client_down: block
+  rules:
+    - match: { domain_suffix: [".corp.example.com"] }
+      outbound: via:ac-corp
+    - match: { ip_cidr: ["10.0.0.0/8", "172.16.0.0/12"] }
+      outbound: via:ac-corp
+    - match: { ip_cidr: ["192.168.0.0/16"] }      # LAN — direct; no blanket ip_is_private
+      outbound: direct
+    - match: { process_name: ["teams.exe"] }
+      outbound: via:ac-corp
+    # rule_set matches a set declared via singbox.overrides.patches (local .srs
+    # or .rules.json files). Put a rule here — in routing.rules — whenever the
+    # destination MUST leave from one specific exit, e.g. a site that accepts
+    # only one address. These ordered rules are emitted BEFORE the learned
+    # client-endpoint bypass, while overrides.extra_route_rules are emitted
+    # after it; a heuristic that absorbed the destination's address would
+    # otherwise win and send it somewhere else entirely. Pinned by
+    # TestInvariant_UserRuleSetOutranksLearnedClientEndpointBypass.
+    # - match: { rule_set: ["pinned-sites"] }
+    #   outbound: tag:home-exit
+
+# -----------------------------------------------------------------------------
+# DNS policy (auto-only). Split-DNS via per-server `via: <client>`.
+# -----------------------------------------------------------------------------
+dns:
+  servers:
+    - { tag: public, address: "1.1.1.1" }
+    - { tag: corp,   address: "10.1.1.1", via: ac-corp }
+  rules:
+    - { domain_suffix: [".corp.example.com"], server: corp }
+  # Opt-in: reject well-known public DoH/DoT endpoints (dns.google,
+  # cloudflare-dns.com, 1.1.1.1:443/853, ...) so browsers with DNS-over-HTTPS
+  # fall back to the system resolver and split-DNS keeps working.
+  # force_system_resolver: true
+
+# -----------------------------------------------------------------------------
+# NRPT split-DNS (Windows Name Resolution Policy Table), kept alive by
+# internal/nrptguard: the table is wiped at reboot, the guard re-adds the
+# declared namespaces at start and rewrites a declared namespace's server list
+# in place when it drifted (content or order — the order IS the resolver's
+# fallback order). Rules the config does not declare are never touched.
+# Put the pilot's own TUN DNS (172.19.0.2) first so names that bypass the
+# system proxy still resolve through dns.rules; corp resolvers stay behind it
+# for the case the pilot is not running.
+# `client` + `client_name_servers` (needs routing.on_client_down: block): the
+# listed servers leave the rule while that client is confirmed down and return
+# on its first Up — after an EMPTY answer (e.g. AAAA of an IPv4-only name) the
+# Windows resolver walks the whole list, ~5 s per unreachable server.
+# -----------------------------------------------------------------------------
+# nrpt:
+#   rules:
+#     - namespace: .corp.example.com
+#       name_servers: [172.19.0.2, 10.1.1.1]
+#       client: ac-corp
+#       client_name_servers: [10.1.1.1]
+
+# -----------------------------------------------------------------------------
+# Runtime probes (observation-only).
+#
+# The user describes expected access at a high level. The supervisor builds
+# concrete checks internally: route/DNS ownership, public TCP/DNS/HTTPS,
+# proxy-client CONNECT, tunnel adapter-bound TCP, and corporate HTTPS/DNS.
+# Probe failures do not change activator StateUp/Down and never block sing-box.
+# -----------------------------------------------------------------------------
+probes:
+  enabled: true
+  level: full                    # basic = TCP/route; full = DNS + HTTPS too
+  discover_from_vpn_configs: true # scan standard .ovpn / AnyConnect profile dirs
+  interval: 30s
+  timeout: 3s
+  access:
+    public_internet: true
+    corporate:
+      enabled: true
+      domains:
+        - "*.corp.example.com"
+      urls:
+        - "https://internal.example.com/health"
+      ips:
+        - "10.0.0.0/8"
+
+# -----------------------------------------------------------------------------
+# Security diagnostics (observation-only).
+#
+# egress_audit watches outbound TCP endpoints opened by selected VPN client
+# processes. It is meant for closed-source proxy underlays such as Karing,
+# v2rayN, Hiddify, or Throne:
+# learn what the app itself connects to, review the endpoints, then optionally
+# add trusted VPN node IP/CIDR + port pairs to the allowlist. Unknown endpoints
+# become RuntimeAlert / Actions needed entries. Traffic is not blocked here.
+#
+# When `clients:` is omitted, the audit automatically targets active-profile
+# proxy clients with reliable process identity: explicit `path` or known GUI
+# proxy kind (karing/v2rayn/hiddify/throne). Runtime snapshots see IP:port
+# endpoints, not the original domains from a subscription.
+# -----------------------------------------------------------------------------
+security:
+  egress_audit:
+    enabled: false
+    mode: learn
+    interval: 30s
+    timeout: 3s
+    # clients:
+    #   karing:
+    #     allow:
+    #       - { address: "203.0.113.10", port: 443 }
+    #       - { address: "198.51.100.0/24", port: 443 }
+
+# Egress visibility — observation-only public-IP / country / ASN probe and
+# IPv6 leak detector. The watchdog process routes through sing-box's TUN, so
+# an outbound HTTPS request to the public IP-info endpoint reveals what the
+# rest of the world sees (your real exit). A separate IPv6 probe surfaces
+# leaks: when the primary IPv4 succeeds but a public IPv6 is also reachable
+# while sing-box's TUN has no IPv6 address, IPv6 traffic is egressing direct
+# via the OS stack -- this fires a RuntimeAlert without changing anything.
+# Disable this if you are offline-only or distrust the IP-info provider.
+egress:
+  enabled: true
+  interval: 5m
+  timeout: 5s
+  ipv6_leak_check: true
+  # primary_url: https://ipinfo.io/json   # override if blocked or self-hosted
+  # v6_url: https://api6.ipify.org        # override IPv6 probe endpoint
+  # Expected exit geo per profile (observation-only). If the observed exit
+  # country/ASN for the active profile differs, the watchdog raises a
+  # egress.geo_mismatch alert — e.g. a profile that must exit in one country
+  # but currently exits in another. country = ISO-2; asn =
+  # "AS####". Either field optional; only the set one is checked.
+  # expect_by_profile:
+  #   office: { country: NL }
+  #   home:   { country: DE, asn: "AS64500" }
+
+  # Direct-egress canary: system DNS resolve + plain TCP dial of a neutral
+  # host, deliberately PAST the HTTP proxy. It is the only probe that measures
+  # what an app ignoring HTTP(S)_PROXY measures, so without it the whole
+  # "app bypasses the proxy" / "the underlay itself is dead" class is
+  # unobservable — every proxy-side probe can stay green while plain TCP is
+  # broken (that is exactly how a dead TUN TCP plane once lived for 13 days
+  # with the pilot silent). Observation-only: raises an alert, never blocks
+  # traffic and never restarts a client. Cost: one DNS + one dial per interval.
+  direct:
+    enabled: true
+    # host: "www.gstatic.com:443"  # canary host[:port]; port defaults to 443
+    # timeout: 2s                  # per-stage budget (DNS, then TCP)
+    # interval: 5m                 # 0 = inherit egress.interval, else 5m
+
+supervisor:
+  shutdown_timeout: 15s
+  max_restarts: 10
+  restart_window: 5m
+  # A client (or sing-box) that failed max_restarts times within
+  # restart_window is Frozen, but not for good: it makes one attempt
+  # after 1m, 1m, 2m, 3m, 5m, 8m, … (the Fibonacci series), each wait capped
+  # at frozen_retry_max. Staying Up for restart_window ends the series; [n]
+  # (or [o] for sing-box) tries at once. Minimum 1m; a negative value keeps
+  # Frozen until a manual restart.
+  # frozen_retry_max: 1h
+
+  # Active route arbitration. What the watchdog does when a competing
+  # adapter hijacks the IPv4/IPv6 default route from sing-box mid-session:
+  #   passive  (default) — observe + WARN only; never mutates OS state.
+  #   active   — tiered escalation for proxy-self-tun competitors
+  #              (karing/v2rayn/hiddify/throne): boost sing-box TUN metric at
+  #              ~20s, then Disable the rogue TUN at ~40s (re-enabled on
+  #              watchdog shutdown / profile switch). Full third-party VPNs
+  #              (OpenVPN/AnyConnect/Tailscale) are NEVER disabled.
+  #   disabled — explicit warn-only opt-out.
+  route_arbitration: passive
+  # Opt-in capitulation: when route_arbitration=active AND a FULL third-party
+  # VPN holds the default route for ~20s, stop sing-box (clients stay Up).
+  # Default false: a full-VPN handover only WARNs.
+  auto_stop_on_route_conflict: false
+
+  # Internet-uplink gate. While the host has no uplink, work that cannot
+  # succeed pauses instead of retrying into the void: run_by=cli reconnect
+  # attempts (a shell + WMI + AMSI scan each), network probes, tunnel-health
+  # DNS probes, and the "edit dns.servers" sing-box advice. Paused CLI clients
+  # still get one attempt every 5 minutes, failures without an uplink do not
+  # count toward Frozen, and everything resumes the moment the uplink returns.
+  # Two verdicts: "no adapter with an IPv4 default gateway" (OS state) and
+  # "uplink up, but 1.1.1.1/8.8.8.8/9.9.9.9:443 unreachable through it" (TCP
+  # probe pinned to the uplink, so it cannot be answered by the TUN).
+  #   off     — no tracking.
+  #   observe — log verdicts only ("would pause ...").
+  #   link    (default) — pause on the OS-state verdict; log the probe verdict.
+  #   full    — pause on either verdict.
+  offline_gate: link
+
+  # Tunnel data plane (tunnel-health). "Up" on a tunnel client's card is its
+  # adapter; whether traffic crosses the tunnel is a separate verdict ("data"
+  # on the card): three probes pinned to the client's adapter — its private
+  # DNS, ARP for its gateway, and a SYN to the last destination sing-box timed
+  # out on through it. Any answer = ok; two silent = dead. Probes run on
+  # LinkUp, when sing-box times out through the client, and every
+  # tunnel_check_interval (negative = triggers only).
+  #   reconnect (default) — a dead verdict confirmed by a second probe drops
+  #                         the session and connects again through the client's
+  #                         own activator (reconnect_args or disconnect_args,
+  #                         then connect_args); at most once per 10 min and
+  #                         3 times an hour; run_by=user clients get the alert.
+  #   alert               — detect and show only.
+  # tunnel_recovery: reconnect
+  # tunnel_check_interval: 5m
+
+logging:
+  file: "./watchdog.log"
+  max_size_mb: 5        # rotate the active log at this size (MB)
+  # How many rotated logs to retain. Default 5 keeps recent history so a bursty
+  # incident (e.g. a restart loop) does not erase its own evidence. Total disk
+  # ceiling ~= max_size_mb * (max_backups + 1); rotated logs also expire after
+  # 30 days. Set a NEGATIVE value (e.g. -1) to delete rotated logs instead.
+  max_backups: 5
+
+# Watchdog-native HTTP-CONNECT proxy front. Optional, disabled by
+# default. A consumer (an HTTP(S)_PROXY client) points at `listen`; each CONNECT
+# is tunnelled to sing-box's HTTP inbound (`upstream`) so traffic rides full
+# pilot routing. The listener lives with the watchdog, so a brief sing-box
+# restart is ridden out by retrying the upstream up to `hold_timeout`
+# (readiness-hold-through). Past that it fails closed (502, no direct leak)
+# unless `fallback` (a SOCKS5 underlay) is set for explicit fail-open.
+#
+# Port contract: run the bridge on the public port (18080) and move sing-box's
+# own HTTP inbound to a private port (here 18082, via
+# singbox.overrides.extra_inbounds) so the only public proxy contract is
+# pilot-owned.
+egress_bridge:
+  enabled: false
+  listen: 127.0.0.1:18080
+  upstream: 127.0.0.1:18082
+  hold_timeout: 3s
+
+  # Who may use the bridge. It is an UNAUTHENTICATED HTTP CONNECT proxy into
+  # whatever underlays this machine holds, so on loopback the OS is the access
+  # control and nothing else is needed. The moment `listen` (or the standby
+  # `listen`) binds a reachable address -- 0.0.0.0 for a WSL consumer, say --
+  # every peer that can route here could CONNECT anywhere through the corporate
+  # tunnels. Hence: a non-loopback listener without `allow_from` is refused at
+  # load, not served. Entries are consumer CIDRs; loopback is always allowed.
+  # allow_from: ["172.24.160.0/20"]   # e.g. the WSL subnet
+  # fallback: 127.0.0.1:3067   # opt-in SOCKS5 underlay (fail-open); omit = fail-closed
+
+  # Standby front — redundancy for a consumer that can only hold ONE proxy
+  # address. `HTTP(S)_PROXY` is a single host:port, so whoever owns that socket
+  # is its single point of failure and the client cannot fail over by itself
+  # (node/undici understands neither a proxy list nor a PAC file). The answer is
+  # a second, independent process able to serve the SAME address: whoever finds
+  # it free binds it, so the survivor answers.
+  #
+  #   listen        — the shared address. Empty (default) disables the standby.
+  #                   Must differ from listen/upstream/fallback above.
+  #   owner_beacon  — the preferred owner's OWN address, the one only it can
+  #                   hold. While it answers, the shared address is released
+  #                   back to it (live tunnels keep running; only new accepts
+  #                   stop). Empty = never hand back.
+  #   probe_interval — bind attempt + beacon poll cadence (default 1s). This is
+  #                   the takeover budget: how long the shared address stays
+  #                   dead after its owner dies.
+  #   handback_after — consecutive live beacon answers before releasing
+  #                   (default 3). An owner that answers but never claims the
+  #                   address stops getting offers after two quick retakes.
+  #
+  # Not owning the shared address is the healthy steady state, so it is silent:
+  # takeover and handback are logged, a busy port is not.
+  # standby:
+  #   listen: 127.0.0.1:18082
+  #   owner_beacon: 127.0.0.1:18081
+  #   probe_interval: 1s
+  #   handback_after: 3
+
+# Sing-box clash_api. Auto mode always emits it, loopback-bound by default.
+# The watchdog reads live connections, byte counters, and matched rules for the
+# Diagnose/Flow UI. With `singbox.profile_switch: hot` it also performs exactly
+# one mutation class: PUT /proxies/pilot-egress to flip/re-assert the generated
+# egress selector; every other mutation endpoint remains out of scope.
+# `enabled: false` is not a disable switch in auto mode: the generator
+# re-asserts the controller because runtime diagnostics and hot-switch depend on
+# it. Manual mode remains user-owned. If an override relocates the listener to
+# "0.0.0.0:9090", always set a strong secret and restrict reachability.
+clash_api:
+  enabled: true
+  url: "http://127.0.0.1:9090"
+  secret: ""
+
+# Loopback bypass watch (internal/leakwatch). Alert-only unless enforce is
+# turned on below, and needs no configuration to be useful: it watches every
+# proxy client's local ports (plus sibling_ports above) for processes that are
+# not the pilot, and watches that the pilot still holds the inbound ports it
+# publishes.
+#
+# It exists because loopback is the one egress path sing-box cannot capture:
+# 127.0.0.1 is never routed, so the TUN never sees it, and Windows Firewall
+# exempts loopback from its filters. An application that cached an underlay's
+# proxy address therefore leaves through that underlay with no rule applied,
+# and nothing else on the machine reports it.
+#
+# The pilot also publishes bin/ports.json (which ports are the pilot's, which
+# are an underlay's) so external tooling can check ownership instead of
+# hard-coding a port number and silently losing independence when one moves.
+# leakwatch:
+#   # Repoint a loopback system proxy that aims outside the pilot at one of the
+#   # pilot's own mixed inbounds, instead of only reporting it. Off by default:
+#   # it rewrites a user-visible Windows setting. Turn it on when an underlay
+#   # GUI sets the system proxy itself -- such a client rewrites that value on
+#   # every core restart, so switching it off is a fight lost on the next
+#   # restart, while pointing it INSIDE the pilot satisfies the GUI and still
+#   # routes the traffic. Needs a mixed inbound: a system proxy serves both
+#   # HTTP and SOCKS clients, and an http-only inbound would break the latter.
+#   redirect_system_proxy: false
+#   # Close the connections a bypassing process holds to an underlay port,
+#   # instead of only reporting them. Off by default: this is the one place the
+#   # pilot reaches into a process it does not own. What makes it worth having
+#   # is that reporting alone does not end the bypass -- an application that
+#   # cached an underlay's proxy address keeps those sockets after the system
+#   # proxy is switched off, and a websocket or HTTP/2 connection never expires,
+#   # so the leak outlives its cause until the application is restarted.
+#   #
+#   # The connection is reset; the process is not touched and reconnects on its
+#   # own, through the TUN. Self-limiting by design: nothing is closed while the
+#   # system proxy still publishes a port outside the pilot (the client would
+#   # re-dial immediately -- fix that setting first), at most one round every
+#   # two minutes, and after three rounds the process is reported as configured
+#   # to use that port rather than fought. Needs an elevated pilot, which
+#   # bin\start.ps1 already arranges; known_bypass entries are never touched.
+#   # One-shot equivalent without turning this on: scripts\evict-loopback-leaks.ps1
+#   enforce: false
+#   # A SEVERE finding (a bypass that survived a minute of sweeps) also raises a
+#   # desktop notification. On by default: this class of finding is about
+#   # traffic leaving outside the VPN right now, and the user is typically
+#   # looking at a browser rather than at this TUI -- that is exactly how one
+#   # went unnoticed for an hour. At most one notification per finding per 30
+#   # minutes. Set to false to keep everything in the log and the TUI.
+#   desktop_notifications: true
+#   known_bypass:
+#     # Processes ALLOWED to reach an underlay directly. They stay in the
+#     # snapshot and are logged once on arrival, but never raise an alert --
+#     # a deliberate bypass must not drown out an accidental one.
+#     - process: node
+#       note: failover proxy last-resort leg (keeps a session alive while the pilot restarts)

@@ -1,0 +1,142 @@
+version: '3'
+
+vars:
+  APP_NAME: watchdog
+  CMD: ./cmd/watchdog
+  BIN_DIR: bin
+  BINARY: '{{.BIN_DIR}}/{{.APP_NAME}}.exe'
+
+tasks:
+  default:
+    cmds:
+      - task: build
+
+  build:
+    desc: Builds watchdog.exe and the helper tools into bin/.
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/build.ps1
+
+  release:
+    desc: Builds a release watchdog.exe without debug symbols and with trimmed paths.
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/build.ps1 -Release
+
+  run:
+    desc: Runs the dashboard from source.
+    cmds:
+      - go run "{{.CMD}}"
+
+  test:
+    desc: |
+      Runs script checks, go vet and unit tests, then validates the golden configs
+      with a real sing-box (`sing-box check`). The last step skips itself when the
+      binary is absent. It belongs in the main gate because the generator can match
+      its own goldens and still emit a config that the pinned sing-box rejects.
+    cmds:
+      - task: test:scripts
+      - go vet ./...
+      - go test -timeout 60s ./...
+      - go test -tags=e2e_singbox -timeout 60s -count=1 ./internal/sbgen/...
+
+  test:scripts:
+    desc: Regression checks for startup selection and release content (no VPN startup).
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/tests/start-config.Tests.ps1
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/tests/release-content.Tests.ps1
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/tests/personal-data.Tests.ps1
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/personal-data-check.ps1
+
+  check:personal:
+    desc: Looks for personal tokens (external denylist) in tracked files; add -- -Scope all to include documentation.
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/personal-data-check.ps1 {{.CLI_ARGS}}
+
+  test:e2e:singbox:
+    desc: |
+      E2E: validates every sbgen golden config with `sing-box check`; catches drift between the generator and the pinned sing-box.
+      Looks for ./sing-box/sing-box.exe; override with SINGBOX_BINARY.
+    cmds:
+      - go test -tags=e2e_singbox -timeout 60s -count=1 ./internal/sbgen/...
+
+  test:e2e:windows:
+    desc: |
+      E2E: smoke test of routediag.LiveSnapshot on live Windows; catches cmdlet changes after Windows updates. No admin rights, no changes.
+    cmds:
+      - go test -tags=e2e_windows -timeout 30s -count=1 ./internal/routediag/...
+
+  test:e2e:policy:
+    desc: |
+      E2E layers 1 and 3: hermetic routing policy and failure modes. Starts sing-box with a SOCKS inbound and fake SOCKS servers instead of real clients. No admin rights, TUN or network; needs only ./sing-box/sing-box.exe.
+    cmds:
+      - go test -tags=e2e_route_policy -timeout 90s -count=1 ./internal/e2e/...
+
+  test:e2e:full:
+    desc: |
+      E2E layer 2: real underlays. Routes through a running Karing (port 3067) and an OpenVPN adapter. Skips itself when .local/e2e.env is absent or the underlays are down. Needs ./sing-box/sing-box.exe and internet access.
+    cmds:
+      - go test -tags=e2e_full -timeout 180s -count=1 ./internal/e2e/...
+
+  test:e2e:
+    desc: Runs all hermetic E2E tests (singbox, windows, route policy). Layer 2 is separate, see `task test:e2e:full`.
+    cmds:
+      - task: test:e2e:singbox
+      - task: test:e2e:windows
+      - task: test:e2e:policy
+
+  lint:
+    desc: Runs golangci-lint if it is installed.
+    cmds:
+      - golangci-lint run
+
+  doctor:
+    desc: |
+      One entry point for stack diagnostics: egress chain, fail-closed selectors, clients, DNS,
+      routes, TUN, supervisor, logs and host. Read-only; ends with one verdict and a list of actions.
+      Tells a broken hop from a deliberate reject by `routing.on_client_down: block`.
+      Arguments go after `--`: `task doctor -- -Area chain,dns`, `-Quick`, `-Json`, `-Escape`,
+      `-Repair watchdog|bridge|karing-tun|openvpn|dns-cache`.
+      An unhealthy verdict is a result, not a task failure, so the exit code is ignored here.
+      For the code (0 healthy, 1 fault, 2 policy reject, 3 undetermined) call the script directly:
+      `powershell -File .\scripts\doctor.ps1`.
+    ignore_error: true
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/doctor.ps1 {{.CLI_ARGS}}
+
+  doctor:fix:
+    desc: |
+      Diagnostics plus safe repairs: restarts the bridge daemon and flushes the DNS cache.
+      Anything that needs a decision or elevation is only printed;
+      run it by name with `task doctor -- -Repair <target>`.
+    ignore_error: true
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/doctor.ps1 -Fix {{.CLI_ARGS}}
+
+  reset-config:
+    desc: Resets config.yaml to its state before the first setup (keeps a backup).
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/reset-first-start-config.ps1 -ConfigPath ./config.yaml
+
+  recover:karing-tun:
+    desc: Restarts the Wintun device to recover the Karing TUN after "Failed to setup adapter".
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/recover-karing-tun.ps1 {{.CLI_ARGS}}
+
+  openvpn:vpnpilot:
+    desc: Creates a *-vpnpilot.ovpn copy of an OpenVPN profile; pass arguments after --, for example `task openvpn:vpnpilot -- -Name "*corp*"`.
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/prepare-openvpn-vpnpilot.ps1 {{.CLI_ARGS}}
+
+  openvpn:vpnpilot:list:
+    desc: Lists the OpenVPN profiles that can be prepared for VPN Pilot.
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/prepare-openvpn-vpnpilot.ps1 -ListOnly
+
+  config:first-start:
+    desc: Alias for reset-config.
+    cmds:
+      - task: reset-config
+
+  clean:
+    desc: Removes the build output directory.
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "if (Test-Path '{{.BIN_DIR}}') { Remove-Item -Recurse -Force '{{.BIN_DIR}}' }"

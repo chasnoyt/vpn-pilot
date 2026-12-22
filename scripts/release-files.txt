@@ -1,0 +1,31 @@
+# Release archive allowlist (B128). One repository path per line; it lands at
+# the same relative path inside the archive. Nothing else from the working
+# tree is ever copied: scripts\release.ps1 builds bin\watchdog.exe, fetches
+# the pinned sing-box into bin\sing-box\ and writes RELEASE.json and
+# SHA256SUMS.txt itself, and refuses to package if the result holds any file
+# not accounted for here. scripts\release-smoke.ps1 checks the same set from
+# the unpacked archive.
+#
+# Deliberately absent: config.yaml and every other local config, backups,
+# logs, bin\builds\, dev tools (sbgen-tool, diag-tool, snapshot-tool,
+# ownercheck), scripts\doctor.ps1 (it reads this maintainer's failover
+# bridge; the shipped doctor is `watchdog check` and the TUI [d]).
+
+bin/start.ps1
+scripts/stop-watchdog.ps1
+scripts/restart.ps1
+scripts/install-service.ps1
+scripts/uninstall-service.ps1
+scripts/recover-karing-tun.ps1
+config.example.yaml
+README.md
+USERGUIDE.md
+ARCHITECTURE.md
+go.mod
+docs/RELEASE.md
+docs/cisco-login.md
+docs/site-packs.md
+docs/assets/dashboard.png
+site.example/site.json
+LICENSE
+THIRD_PARTY_NOTICES.md
