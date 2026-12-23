@@ -88,6 +88,7 @@ func TestE2E_RealUnderlay_RoutingThroughLiveClients(t *testing.T) {
 	}
 
 	jsonPath := filepath.Join(workDir, "config.json")
+	cfg.SingBox.EffectivePath = jsonPath // the rule-set files are written next to it
 	if err := sbgen.Write(cfg, cfg.DefaultProfile, nil, jsonPath); err != nil {
 		t.Fatalf("sbgen.Write: %v", err)
 	}

@@ -70,6 +70,7 @@ func TestE2E_Negative_RoutingFailuresHandled(t *testing.T) {
 		t.Logf("config warning: %s", w)
 	}
 	jsonPath := filepath.Join(workDir, "config.json")
+	cfg.SingBox.EffectivePath = jsonPath // the rule-set files are written next to it
 	if err := sbgen.Write(cfg, cfg.DefaultProfile, nil, jsonPath); err != nil {
 		t.Fatalf("sbgen.Write: %v", err)
 	}

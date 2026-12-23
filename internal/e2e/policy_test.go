@@ -76,6 +76,7 @@ func TestE2E_RoutePolicy_RouteRulesPickCorrectOutbound(t *testing.T) {
 	// Run the production sbgen pipeline (Build → applyOverrides → Render →
 	// atomic write). A regression in any of those stages fails this gate.
 	jsonPath := filepath.Join(workDir, "config.json")
+	cfg.SingBox.EffectivePath = jsonPath // the rule-set files are written next to it
 	if err := sbgen.Write(cfg, cfg.DefaultProfile, nil, jsonPath); err != nil {
 		t.Fatalf("sbgen.Write: %v", err)
 	}
@@ -287,8 +288,9 @@ routing:
 // loop on the Cross-VPN trampoline invariant: it generates a fixture
 // with kind-aware clients (kind: karing + kind: openvpn), runs the full
 // sbgen pipeline (Build → applyOverrides → Render → write), reads the
-// rendered file as JSON, and verifies the auto-bypass rule is present
-// AND positioned after the user's destination rule. A unit test on the
+// rendered file as JSON, and verifies the auto-bypass rule (the learned
+// client endpoints rule-set, never process_name) is present AND positioned
+// after the user's destination rule. A unit test on the
 // in-memory map (TestBuild_AutoProcessBypass_*) covers the generator;
 // this test guards the rendering+marshalling path that turns it into
 // the bytes sing-box reads at startup.
@@ -304,6 +306,7 @@ func TestE2E_RoutePolicy_AutoProcessBypassEmittedInRenderedJSON(t *testing.T) {
 		t.Fatalf("config.Load: %v\nyaml:\n%s", err, yamlBody)
 	}
 	jsonPath := filepath.Join(workDir, "config.json")
+	cfg.SingBox.EffectivePath = jsonPath // the rule-set files are written next to it
 	if err := sbgen.Write(cfg, cfg.DefaultProfile, nil, jsonPath); err != nil {
 		t.Fatalf("sbgen.Write: %v", err)
 	}
@@ -332,20 +335,21 @@ func TestE2E_RoutePolicy_AutoProcessBypassEmittedInRenderedJSON(t *testing.T) {
 		if ds, ok := r["domain_suffix"].([]any); ok && len(ds) > 0 && ds[0] == "corp-y.example" {
 			domainIdx = i
 		}
-		if pn, ok := r["process_name"].([]any); ok && r["outbound"] == "direct" {
-			for _, p := range pn {
-				if s, _ := p.(string); strings.EqualFold(s, "karing.exe") {
-					autoIdx = i
-					break
-				}
-			}
+		if rs, ok := r["rule_set"].([]any); ok && len(rs) == 1 && rs[0] == sbgen.ClientEndpointRuleSetTag && r["outbound"] == "direct" {
+			autoIdx = i
+		}
+		if _, ok := r["process_name"]; ok {
+			t.Errorf("route.rules[%d] carries process_name: %#v", i, r)
 		}
 	}
 	if domainIdx < 0 {
 		t.Fatalf("rendered route.rules missing domain_suffix=corp-y.example entry: %#v", rendered.Route.Rules)
 	}
 	if autoIdx < 0 {
-		t.Fatalf("rendered route.rules missing auto-bypass containing karing.exe: %#v", rendered.Route.Rules)
+		t.Fatalf("rendered route.rules missing the %s auto-bypass: %#v", sbgen.ClientEndpointRuleSetTag, rendered.Route.Rules)
+	}
+	if _, err := os.Stat(filepath.Join(workDir, sbgen.ClientEndpointRuleSetFileName)); err != nil {
+		t.Errorf("the rule-set file sing-box loads at startup is missing: %v", err)
 	}
 	if domainIdx >= autoIdx {
 		t.Errorf("rendered ordering violates Cross-VPN trampoline: domain rule at %d must precede auto-bypass at %d", domainIdx, autoIdx)

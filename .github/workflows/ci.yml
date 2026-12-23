@@ -80,6 +80,12 @@ jobs:
           $env:SINGBOX_BINARY = "$env:RUNNER_TEMP\sing-box\sing-box.exe"
           go test -tags=e2e_singbox -timeout 180s -count=1 ./internal/sbgen/...
 
+      # Loopback only: fake SOCKS servers instead of VPN clients, no TUN.
+      - name: Route policy through the pinned sing-box
+        env:
+          SINGBOX_BINARY: ${{ runner.temp }}\sing-box\sing-box.exe
+        run: go test -tags=e2e_route_policy -timeout 180s -count=1 ./internal/e2e/...
+
       # PS 5.1 reads a BOM-less .ps1 in the system ANSI code page; bytes that
       # decode to smart quotes inside a string literal break the parse on
       # other people's machines while it works here (.claude/rules/
