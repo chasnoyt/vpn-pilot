@@ -162,8 +162,12 @@ func Run(ctx context.Context, in Input, stdout io.Reader, stdin io.WriteCloser, 
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 
+	// quiet is the silence this loop has watched, not the time since the last
+	// output: a tick that comes late (a slow callback, a frozen host) adds at most
+	// half of PromptQuiet, so one stall can never pass for a quiet tool.
 	var pending []byte
-	start, last := time.Now(), time.Now()
+	var quiet time.Duration
+	start, mark := time.Now(), time.Now()
 	closing, eof := false, false
 	for !s.done && !eof {
 		select {
@@ -175,7 +179,7 @@ func Run(ctx context.Context, in Input, stdout io.Reader, stdin io.WriteCloser, 
 				break
 			}
 			pending = append(pending, c...)
-			last = time.Now()
+			quiet, mark = 0, time.Now()
 			for !s.done {
 				i := bytes.IndexByte(pending, '\n')
 				if i < 0 {
@@ -186,26 +190,31 @@ func Run(ctx context.Context, in Input, stdout io.Reader, stdin io.WriteCloser, 
 				s.onLine(line)
 			}
 		case <-tick.C:
-			idle := time.Since(last)
+			now := time.Now()
+			quiet += min(now.Sub(mark), t.PromptQuiet/2)
+			mark = now
+			if len(chunks) > 0 { // select may pick the tick although output is waiting
+				quiet = 0
+			}
 			tail := stripCmdPrompt(s.in.Decode(pending))
-			if !closing && idle >= t.PromptQuiet && strings.TrimSpace(tail) != "" {
+			if !closing && quiet >= t.PromptQuiet && strings.TrimSpace(tail) != "" {
 				if s.onPrompt(tail) {
 					pending = pending[:0]
-					last = time.Now()
+					quiet, mark = 0, time.Now()
 					continue
 				}
 			}
 			if !closing {
 				atCmd := strings.TrimSpace(tail) == "" && len(bytes.TrimSpace(pending)) > 0
-				if (s.connected && idle >= t.SettleUp) ||
-					(atCmd && (s.authError != "" || s.cliError) && idle >= t.SettleError) ||
-					(atCmd && s.pwdSent && idle >= t.SettleSilent) {
+				if (s.connected && quiet >= t.SettleUp) ||
+					(atCmd && (s.authError != "" || s.cliError) && quiet >= t.SettleError) ||
+					(atCmd && s.pwdSent && quiet >= t.SettleSilent) {
 					closing = true
 					_ = stdin.Close() // EOF: vpncli leaves on its own
 				}
 			}
 			switch {
-			case idle >= t.Idle:
+			case quiet >= t.Idle:
 				s.stop(OutTimeout, fmt.Sprintf("no output for %s; unterminated tail %q", t.Idle, strings.TrimSpace(s.scrub(tail))))
 			case time.Since(start) >= t.Total:
 				s.stop(OutTimeout, fmt.Sprintf("total timeout %s", t.Total))

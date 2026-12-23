@@ -336,6 +336,23 @@ func TestRun_CallbackOrder(t *testing.T) {
 	}
 }
 
+// A stalled driver is not a silent tool. While the callback blocks for longer
+// than Idle, the rest of the output is queued, so afterwards the tick and the
+// output are ready together and select may take either: hence several rounds.
+func TestRun_StallIsNotSilence(t *testing.T) {
+	for i := 0; i < 8; i++ {
+		t.Run("", func(t *testing.T) {
+			t.Parallel()
+			in := baseInput()
+			in.OnLoginAccepted = func() { time.Sleep(fastTiming.Idle + 200*time.Millisecond) }
+			res, _, log := play(t, in, func(g *fakeGW) { g.preamble(); g.login(); g.connected() })
+			if res.Outcome != OutConnected || res.Reason != "" {
+				t.Errorf("outcome = %s (%s), want %s\n%s", res.Outcome, res.Reason, OutConnected, log)
+			}
+		})
+	}
+}
+
 func TestClassifyAndParsePrompt(t *testing.T) {
 	p, err := compilePatterns(map[string][]string{"second": {"код из приложения"}})
 	if err != nil {
