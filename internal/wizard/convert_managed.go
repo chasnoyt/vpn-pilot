@@ -1,7 +1,9 @@
 package wizard
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -38,14 +40,13 @@ func convertManualToAuto(cfg *config.Config, sys System) (string, []string, erro
 	// when the import would have left cfg inconsistent. Timestamp uses the
 	// dash-only format from writer.Save (no colons — Windows forbids ':' in
 	// filenames; time.RFC3339 here used to make os.WriteFile fail reliably).
-	// Millisecond precision (B68 follow-up): seconds-only resolution let two
-	// conversions within the same second silently overwrite each other's
-	// backup. Format outputs '...-04-05.123' — we swap the '.' for '-' so
-	// the final name stays colon- and dot-free for all Windows FS rules.
+	// Format outputs '...-04-05.123' — we swap the '.' for '-' so the final
+	// name stays colon- and dot-free for all Windows FS rules. The timestamp
+	// alone is not unique, so writeNewBackup never overwrites an earlier backup.
 	stamp := strings.Replace(time.Now().UTC().Format("2006-01-02-15-04-05.000"), ".", "-", 1)
-	backupPath := jsonPath + ".manual.bak." + stamp
-	if err := os.WriteFile(backupPath, raw, 0o600); err != nil {
-		return "", warns, fmt.Errorf("write backup %s: %w", backupPath, err)
+	backupPath, err := writeNewBackup(jsonPath+".manual.bak."+stamp, raw)
+	if err != nil {
+		return "", warns, fmt.Errorf("write backup: %w", err)
 	}
 
 	// Merge into cfg. Imported Clients/Profiles/Routing REPLACE existing ones
@@ -71,4 +72,32 @@ func convertManualToAuto(cfg *config.Config, sys System) (string, []string, erro
 	msg := fmt.Sprintf("Imported %d client(s) and %d routing rule(s). Original JSON backed up to %s.",
 		len(imported.Clients), len(imported.Routing.Rules), backupPath)
 	return msg, warns, nil
+}
+
+// maxBackupSuffix bounds the search for a free backup name.
+const maxBackupSuffix = 1000
+
+// writeNewBackup writes data to path, or to path-2, path-3, … when the name is
+// taken, and returns the path used. It never overwrites an existing file.
+func writeNewBackup(path string, data []byte) (string, error) {
+	for n := 1; n <= maxBackupSuffix; n++ {
+		candidate := path
+		if n > 1 {
+			candidate = fmt.Sprintf("%s-%d", path, n)
+		}
+		f, err := os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, writeErr := f.Write(data)
+		if err := errors.Join(writeErr, f.Close()); err != nil {
+			_ = os.Remove(candidate)
+			return "", err
+		}
+		return candidate, nil
+	}
+	return "", fmt.Errorf("%s: no free backup name", path)
 }

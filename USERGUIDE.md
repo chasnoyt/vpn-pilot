@@ -61,7 +61,7 @@ The message includes the line number. The usual causes are a tab used for indent
 
 ### Singbox path
 
-The sing-box executable was not found. Run `scripts\fetch-singbox.ps1` to download and verify the pinned build, or set `singbox.path`.
+The sing-box executable was not found. The message shows the full path that was checked. Run `scripts\fetch-singbox.ps1 -Destination .\bin\sing-box` to download and verify the pinned build, or set `singbox.path` to an absolute path. When the setting is empty, VPN Pilot looks for the bundled copy.
 
 ### Singbox config mode
 

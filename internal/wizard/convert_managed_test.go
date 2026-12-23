@@ -94,9 +94,8 @@ func TestConvertManualToAuto_BackupFilenameHasNoColon(t *testing.T) {
 
 // TestConvertManualToAuto_SameSecondBackupsDoNotCollide — B68 follow-up.
 // Two conversions invoked back-to-back (well within the same wall-clock
-// second) must produce DIFFERENT backup files. Seconds-only resolution let
-// the second os.WriteFile silently overwrite the first preserved backup —
-// the millisecond suffix in the timestamp fixes that.
+// second) must produce DIFFERENT backup files, even when both fall into the
+// same millisecond.
 func TestConvertManualToAuto_SameSecondBackupsDoNotCollide(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "singbox.json")
@@ -140,5 +139,26 @@ func TestConvertManualToAuto_SameSecondBackupsDoNotCollide(t *testing.T) {
 	}
 	if backups[0] == backups[1] {
 		t.Fatalf("backup filenames collided: %v — millisecond suffix missing or stripped", backups)
+	}
+}
+
+// A taken name must get a suffix, and the earlier backup keeps its content.
+func TestWriteNewBackup_NeverOverwrites(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "singbox.json.manual.bak.stamp")
+	want := map[string]string{base: "first", base + "-2": "second", base + "-3": "third"}
+	for _, content := range []string{"first", "second", "third"} {
+		got, err := writeNewBackup(base, []byte(content))
+		if err != nil {
+			t.Fatalf("writeNewBackup(%q): %v", content, err)
+		}
+		if want[got] != content {
+			t.Errorf("content %q was written to %q", content, got)
+		}
+	}
+	for path, content := range want {
+		b, err := os.ReadFile(path)
+		if err != nil || string(b) != content {
+			t.Errorf("%s = %q, %v; want %q", path, b, err, content)
+		}
 	}
 }
