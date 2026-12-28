@@ -242,7 +242,7 @@ function Install-Nssm {
         if ([string]::IsNullOrWhiteSpace($nssmExpectedSHA256)) {
             $msg = "No pinned SHA256 for nssm-2.24.zip -- integrity NOT verified. Get hash from trusted OOB source and fill \$nssmExpectedSHA256."
             if ($env:VPNPILOT_REQUIRE_SHA -eq '1') { throw $msg }
-            Write-Warn $msg
+            Write-WarnLine $msg
         }
         else {
             $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToUpperInvariant()
