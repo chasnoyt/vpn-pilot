@@ -30,6 +30,22 @@ try {
         if (($messages -join ' ') -cmatch 'private\.example|newa') { throw 'Denylist value leaked in output' }
         Write-Host "PASS $($case.Name)"
     }
+    # The public repository address is the one place where its owner's name may appear.
+    $owner = $ReleasePublicAddress.Split('/')[3]
+    [IO.File]::WriteAllText($deny, "$owner`n", [Text.UTF8Encoding]::new($false))
+    $cases = @(
+        @{Name='public address'; Text="git clone $ReleasePublicAddress.git"; Fail=$false},
+        @{Name='owner elsewhere'; Text="$ReleasePublicAddress by $owner"; Fail=$true},
+        @{Name='longer repository name'; Text="$ReleasePublicAddress-private"; Fail=$true},
+        @{Name='another repository'; Text="https://github.com/$owner/other"; Fail=$true}
+    )
+    foreach ($case in $cases) {
+        [IO.File]::WriteAllText($file, $case.Text, [Text.UTF8Encoding]::new($false))
+        $failed = $false
+        try { $null = Assert-ReleaseContent $stage $deny } catch { $failed = $true }
+        if ($failed -ne $case.Fail) { throw "Unexpected result: $($case.Name)" }
+        Write-Host "PASS $($case.Name)"
+    }
     foreach ($value in @('', (Join-Path $scratch 'missing.txt'))) {
         $failed = $false
         try { $null = Read-ReleaseDenylist $value } catch { $failed = $true }

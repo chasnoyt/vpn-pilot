@@ -65,7 +65,7 @@ function Test-Files([string[]] $Files, [string] $Kind) {
         $text = [IO.File]::ReadAllText($full, $utf8)
         foreach ($e in $entries) {
             try {
-                $hit = $e.Matcher.IsMatch($rel) -or $e.Matcher.IsMatch($text)
+                $hit = $e.Matcher.IsMatch($rel) -or (Test-ReleaseToken $e.Matcher $text)
             } catch {
                 throw "[personal] scan failed: file=$rel denylist-line=$($e.Line)"
             }

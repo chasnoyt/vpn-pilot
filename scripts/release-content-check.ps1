@@ -23,6 +23,16 @@ function Read-ReleaseDenylist {
     return $entries
 }
 
+# The README needs this address for `git clone`, and it names the account that a denylist may
+# hold. Only this exact address is allowed: any other use of the same token still fails.
+$ReleasePublicAddress = 'https://github.com/chasnoyt/vpn-pilot'
+function Test-ReleaseToken {
+    param([regex]$Matcher, [string]$Text)
+    if (-not $Matcher.IsMatch($Text)) { return $false }
+    $address = [regex]::Escape($ReleasePublicAddress) + '(?![\w-])'
+    return $Matcher.IsMatch([regex]::Replace($Text, $address, ' '))
+}
+
 function Assert-ReleaseContent {
     param([string]$Root, [string]$DenylistPath)
     $entries = @(Read-ReleaseDenylist $DenylistPath)
@@ -43,7 +53,7 @@ function Assert-ReleaseContent {
                 $matched = $entry.Matcher.IsMatch($relative)
                 foreach ($text in $texts) {
                     if ($matched) { break }
-                    $matched = $entry.Matcher.IsMatch($text)
+                    $matched = Test-ReleaseToken $entry.Matcher $text
                 }
             } catch {
                 # Regex exceptions can include their pattern: redact the exception.

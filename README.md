@@ -40,10 +40,8 @@ It also cleans up after a crash, switches between sets of clients, gives WSL2 th
 
 You need 64-bit Windows 10 or later, Git, and the Go version pinned in [go.mod](go.mod). There is no prebuilt release yet.
 
-Copy the repository address from the **Code** button on the project page, then run:
-
 ```powershell
-git clone <repository-url> vpn-pilot
+git clone https://github.com/chasnoyt/vpn-pilot.git
 cd vpn-pilot
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bin\start.ps1
