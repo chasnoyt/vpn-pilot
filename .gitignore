@@ -9,9 +9,6 @@ coverage.out
 
 # Local Go build cache (project-local override of GOCACHE)
 .gocache/
-.codex/gocache/
-.codex/gotmp/
-.codex/verify-release/
 .build/
 
 # ── Runtime / generated data ───────────────────────────────────────
@@ -93,10 +90,7 @@ photo_*.jpg
 .idea/
 .vscode/
 *.iml
-.codex/*
-!.codex/
-!.codex/README.md
-!.codex/config.example.toml
+.codex/
 
 # ── OS metadata ───────────────────────────────────────────────────
 Thumbs.db
