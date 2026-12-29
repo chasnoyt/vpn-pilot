@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 430" role="img" aria-labelledby="t" font-family="'Cascadia Mono','Consolas','SFMono-Regular','Menlo',monospace">
+  <title id="t">Without VPN Pilot three clients fight for one default route. With VPN Pilot a policy gives each destination its own exit.</title>
+  <defs>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#ff6b7a"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#8b98a9"/></marker>
+  </defs>
+  <rect width="1000" height="430" rx="14" fill="#0e131c"/>
+  <line x1="452" y1="36" x2="452" y2="394" stroke="#2a3342" stroke-width="2"/>
+
+  <text x="36" y="58" fill="#ff6b7a" font-size="23" font-weight="700">Without a policy</text>
+  <g fill="none" stroke-width="2.5">
+    <rect x="36" y="92" width="160" height="58" rx="8" stroke="#8fce6a"/>
+    <rect x="36" y="186" width="160" height="58" rx="8" stroke="#f0b84c"/>
+    <rect x="36" y="280" width="160" height="58" rx="8" stroke="#58a6ff"/>
+    <rect x="280" y="166" width="150" height="98" rx="8" stroke="#ff6b7a" stroke-dasharray="7 6"/>
+  </g>
+  <g font-size="20" text-anchor="middle">
+    <text x="116" y="128" fill="#8fce6a">Office VPN</text>
+    <text x="116" y="222" fill="#f0b84c">Lab VPN</text>
+    <text x="116" y="316" fill="#58a6ff">Proxy</text>
+    <text x="355" y="207" fill="#e6edf3">Default</text>
+    <text x="355" y="237" fill="#e6edf3">route, DNS</text>
+  </g>
+  <g stroke="#ff6b7a" stroke-width="2.5" fill="none" marker-end="url(#r)">
+    <path d="M198 121 C 246 121 236 190 276 194"/>
+    <path d="M198 215 H 276"/>
+    <path d="M198 309 C 246 309 236 240 276 236"/>
+  </g>
+  <text x="36" y="398" fill="#a9b4c2" font-size="20">The last one to connect wins.</text>
+
+  <text x="488" y="58" fill="#3fe07a" font-size="23" font-weight="700">With VPN Pilot</text>
+  <g font-size="20">
+    <text x="488" y="122" fill="#e6edf3">*.corp.example</text>
+    <text x="488" y="196" fill="#e6edf3">10.20.0.0/16</text>
+    <text x="488" y="270" fill="#e6edf3">chosen sites</text>
+    <text x="488" y="344" fill="#e6edf3">everything else</text>
+  </g>
+  <g stroke="#8b98a9" stroke-width="2.5" marker-end="url(#g)">
+    <path d="M688 115 H 786"/><path d="M688 189 H 786"/><path d="M688 263 H 786"/><path d="M688 337 H 786"/>
+  </g>
+  <g fill="none" stroke-width="2.5">
+    <rect x="796" y="90" width="168" height="50" rx="8" stroke="#8fce6a"/>
+    <rect x="796" y="164" width="168" height="50" rx="8" stroke="#f0b84c"/>
+    <rect x="796" y="238" width="168" height="50" rx="8" stroke="#58a6ff"/>
+    <rect x="796" y="312" width="168" height="50" rx="8" stroke="#3fe07a"/>
+  </g>
+  <g font-size="20" text-anchor="middle">
+    <text x="880" y="122" fill="#8fce6a">Office VPN</text>
+    <text x="880" y="196" fill="#f0b84c">Lab VPN</text>
+    <text x="880" y="270" fill="#58a6ff">Proxy</text>
+    <text x="880" y="344" fill="#3fe07a">Direct</text>
+  </g>
+  <text x="488" y="398" fill="#a9b4c2" font-size="20">Each destination keeps its own exit.</text>
+</svg>

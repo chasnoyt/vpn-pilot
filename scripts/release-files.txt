@@ -25,6 +25,7 @@ go.mod
 docs/RELEASE.md
 docs/cisco-login.md
 docs/site-packs.md
+docs/assets/before-after.svg
 docs/assets/dashboard.png
 site.example/site.json
 LICENSE
