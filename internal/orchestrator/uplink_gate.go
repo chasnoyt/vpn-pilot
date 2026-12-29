@@ -81,10 +81,10 @@ func (o *Orchestrator) startUplinkAlerts(ctx context.Context) {
 			switch {
 			case offline && !raised:
 				raised = true
-				o.sendUplinkAlert(uplinkOfflineFinding(since, detail, o.uplinkGate.Offline()))
+				o.emitRuntimeAlert(uplinkOfflineFinding(since, detail, o.uplinkGate.Offline()))
 			case !offline && raised:
 				raised = false
-				o.sendUplinkAlert(events.ConfigFinding{
+				o.emitRuntimeAlert(events.ConfigFinding{
 					Level:   events.SevInfo,
 					Field:   events.FieldUplinkOffline,
 					Message: "internet uplink is back",
@@ -109,12 +109,5 @@ func uplinkOfflineFinding(since time.Time, detail string, paused bool) events.Co
 		Field:      events.FieldUplinkOffline,
 		Message:    msg,
 		Suggestion: "Reconnect Wi-Fi/Ethernet — paused VPN reconnects and checks resume on their own",
-	}
-}
-
-func (o *Orchestrator) sendUplinkAlert(f events.ConfigFinding) {
-	select {
-	case o.bus.Events <- events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f}:
-	default:
 	}
 }

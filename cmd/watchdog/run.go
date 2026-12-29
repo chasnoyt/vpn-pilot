@@ -29,7 +29,10 @@ import (
 	"singbox-watchdog/internal/dnscleanup"
 	"singbox-watchdog/internal/doctor"
 	"singbox-watchdog/internal/events"
+	"singbox-watchdog/internal/hostpin"
+	"singbox-watchdog/internal/i18n"
 	"singbox-watchdog/internal/journal"
+	"singbox-watchdog/internal/killswitch"
 	"singbox-watchdog/internal/leakwatch"
 	"singbox-watchdog/internal/logger"
 	"singbox-watchdog/internal/nrptguard"
@@ -38,6 +41,7 @@ import (
 	"singbox-watchdog/internal/proxyguard"
 	"singbox-watchdog/internal/proxyhealth"
 	"singbox-watchdog/internal/recovery"
+	"singbox-watchdog/internal/sbgen"
 	"singbox-watchdog/internal/singleton"
 	"singbox-watchdog/internal/svctrust"
 	"singbox-watchdog/internal/sysexe"
@@ -283,6 +287,39 @@ func runNormal(cfg *config.Config, cfgPath string, headless, noDoctor bool, warn
 	}
 	nguard := nrptguard.New(nrptguardLog)
 
+	// Killswitch (B264): routing rules marked killswitch: true become one
+	// persistent Windows Firewall rule that lets their networks leave only
+	// through the sing-box TUN — also while sing-box restarts or the pilot is
+	// down. Rewritten on start and on applied switches; never removed on exit.
+	killswitchLog := func(level, msg string) {
+		lvl := events.LvlInfo
+		switch level {
+		case killswitch.LevelError:
+			lvl = events.LvlError
+		case killswitch.LevelWarn:
+			lvl = events.LvlWarn
+		}
+		logger.Forward(log, bus, lvl, events.SrcSupervisor, "", msg)
+	}
+	kguard := killswitch.New(killswitchLog)
+
+	// Host fallback (B266): the names in host_fallback keep working by their
+	// last known address while DNS gives none — a marked block in the Windows
+	// hosts file, removed when DNS answers again and on exit. Release is
+	// deferred before cancel for the same reason as the wintunguard one above.
+	hostpinLog := func(level, msg string) {
+		lvl := events.LvlInfo
+		switch level {
+		case hostpin.LevelError:
+			lvl = events.LvlError
+		case hostpin.LevelWarn:
+			lvl = events.LvlWarn
+		}
+		logger.Forward(log, bus, lvl, events.SrcSupervisor, "", msg)
+	}
+	hguard := hostpin.New(hostpinLog)
+	defer hguard.Release()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -474,6 +511,8 @@ func runNormal(cfg *config.Config, cfgPath string, headless, noDoctor bool, warn
 			acquire: func(ctx context.Context, next, _ []config.NRPTRule) { nguard.Acquire(ctx, next) },
 			watch:   nguard.WatchRuntime,
 		},
+		killswitchBinding(kguard, sbgen.TUNAddress(), killswitchLog),
+		hostpinBinding(hguard, sbgen.TUNAddress()),
 	)
 	activeProfile := cfg.DefaultProfile
 	if startupSelection.Profile != "" && configset.SamePath(startupSelection.Path, cfgPath) {
@@ -574,10 +613,7 @@ func runNormal(cfg *config.Config, cfgPath string, headless, noDoctor bool, warn
 		return fmt.Errorf("config doctor reported errors; fix them or rerun with --no-doctor")
 	}
 	if !headless {
-		select {
-		case bus.Events <- events.Event{Kind: events.ConfigChecked, At: time.Now(), Findings: convertFindingsForUI(findings)}:
-		default:
-		}
+		bus.Publish(events.Event{Kind: events.ConfigChecked, At: time.Now(), Findings: convertFindingsForUI(findings)})
 	}
 	if preflightDone != nil {
 		close(preflightDone)
@@ -629,10 +665,7 @@ func runNormal(cfg *config.Config, cfgPath string, headless, noDoctor bool, warn
 		logger.Forward(log, bus, lvl, events.SrcSupervisor, "", msg)
 	}
 	proxyhealthAlert := func(f events.ConfigFinding) {
-		select {
-		case bus.Events <- events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f}:
-		default:
-		}
+		bus.Publish(events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f})
 	}
 	proxyhealthSnapshot := func(stats []events.UnderlayResourceStat) {
 		select {
@@ -673,10 +706,7 @@ func runNormal(cfg *config.Config, cfgPath string, headless, noDoctor bool, warn
 		logger.Forward(log, bus, lvl, events.SrcSupervisor, "", msg)
 	}
 	leakwatchAlert := func(f events.ConfigFinding) {
-		select {
-		case bus.Events <- events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f}:
-		default:
-		}
+		bus.Publish(events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f})
 	}
 	binder.add(gctx, cfg, activeProfile, leakWatchBinding(leakwatch.New(cfg, leakwatchLog, leakwatchAlert)))
 	if doors, seats := leakwatch.DoorsForConfig(cfg), leakwatch.SeatsForConfig(cfg); len(doors) > 0 || len(seats) > 0 {
@@ -784,10 +814,12 @@ func startupEnvironmentAlerts(log zerolog.Logger, bus *events.Bus) []ui.StartupA
 	const msg = "watchdog is not running as Administrator; sing-box TUN will fail with Access is denied"
 	logger.Forward(log, bus, events.LvlError, events.SrcSupervisor, "", msg)
 	return []ui.StartupAlert{{
-		Title: "Запустите от имени администратора",
+		Title: i18n.Text("Запустите от имени администратора", "Run as Administrator"),
 		Lines: []string{
-			"sing-box не сможет создать TUN-интерфейс без elevated-прав Windows.",
-			"Закройте это окно и запустите watchdog.exe через Run as administrator.",
+			i18n.Text("sing-box не сможет создать TUN-интерфейс без elevated-прав Windows.",
+				"sing-box needs Windows administrator privileges to create its TUN interface."),
+			i18n.Text("Закройте это окно и запустите watchdog.exe через Run as administrator.",
+				"Close this window and use Run as administrator to start watchdog.exe."),
 		},
 		Error: true,
 	}}
@@ -797,6 +829,11 @@ func startupEnvironmentAlerts(log zerolog.Logger, bus *events.Bus) []ui.StartupA
 // it from the picker goroutine (registering a config the user typed in) and the
 // supervisor writes to it from this goroutine (recording the selection).
 var configRegistryMu sync.Mutex
+
+const (
+	configLaunchNoteRU = "запущен через --config"
+	configLaunchNoteEN = "launched with --config"
+)
 
 // buildStartupPicker loads the alias registry, seeds it with the configs we can
 // see, and turns it into menu rows. It returns nil when there is nothing worth
@@ -817,7 +854,7 @@ func buildStartupPicker(cfgPath, regPath string, opts startupPickOptions, log ze
 
 	baseDir := filepath.Dir(configset.NormalizePath(cfgPath))
 	changed := false
-	if _, added := reg.EnsureEntry(cfgPath, "", "запущен через --config"); added {
+	if _, added := reg.EnsureEntry(cfgPath, "", configLaunchNoteEN); added {
 		changed = true
 	}
 	for _, candidate := range append([]string{filepath.Join(baseDir, "config.yaml")}, derivedConfigs(baseDir)...) {
@@ -841,6 +878,9 @@ func buildStartupPicker(cfgPath, regPath string, opts startupPickOptions, log ze
 	choices := make([]ui.ConfigChoice, 0, len(reg.Configs))
 	for _, e := range reg.Configs {
 		note := e.Note
+		if note == configLaunchNoteRU || note == configLaunchNoteEN {
+			note = i18n.Text(configLaunchNoteRU, configLaunchNoteEN)
+		}
 		if fresh := freshnessNote(e.Path); fresh != "" {
 			if note == "" {
 				note = fresh
@@ -849,9 +889,9 @@ func buildStartupPicker(cfgPath, regPath string, opts startupPickOptions, log ze
 			}
 		}
 		if configset.SamePath(e.Path, reg.Last.Path) {
-			mark := "последний запуск"
+			mark := i18n.Text("последний запуск", "last launch")
 			if !reg.Last.VerifiedAt.IsZero() {
-				mark = "последний запуск, проверен"
+				mark = i18n.Text("последний запуск, проверен", "last launch (verified)")
 			}
 			if note == "" {
 				note = mark
@@ -965,11 +1005,11 @@ func freshnessNote(path string) string {
 	if derived, err := os.Stat(path); err == nil {
 		if source, err := os.Stat(src); err == nil && source.ModTime().After(derived.ModTime()) {
 			days := source.ModTime().Sub(derived.ModTime()).Hours() / 24
-			parts = append(parts, fmt.Sprintf("устарел на %.1f д (%s новее)", days, filepath.Base(src)))
+			parts = append(parts, fmt.Sprintf(i18n.Text("устарел на %.1f д (%s новее)", "%.1f days behind %s"), days, filepath.Base(src)))
 		}
 	}
 	if age, ok := geoRuleSetAgeDays(); ok && age > 14 {
-		parts = append(parts, fmt.Sprintf("гео-списки %d д", age))
+		parts = append(parts, fmt.Sprintf(i18n.Text("гео-списки %d д", "geo rule lists: %d days old"), age))
 	}
 	return strings.Join(parts, ", ")
 }

@@ -14,6 +14,7 @@ import (
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/discover"
 	"singbox-watchdog/internal/events"
+	"singbox-watchdog/internal/i18n"
 	"singbox-watchdog/internal/logger"
 	"singbox-watchdog/internal/portconflict"
 	"singbox-watchdog/internal/process"
@@ -94,6 +95,9 @@ type LaunchParams struct {
 	// (socks5 rejects + loopback dial failures) to the fail-closed guard's
 	// early-arm counter. nil = no sink.
 	OnUnderlayFlowFailure func(client string, uptimeSec int64, at time.Time)
+	// OnRuleSetReloadFailure forwards the tag of a local rule-set sing-box
+	// could not re-read to the repair loop. nil = no sink.
+	OnRuleSetReloadFailure func(tag string)
 	// EgressOwner attributes failed destinations to underlay clients for the
 	// egress-failure tally (process.RunnerSpec.EgressOwner). nil = none.
 	EgressOwner func(host string, dnsName bool) process.EgressOwner
@@ -162,14 +166,16 @@ func (a *launchActivator) Hint() string {
 	switch State(a.state.Load()) {
 	case StateFrozen:
 		if a.params.Hint != "" {
-			return a.params.Hint
+			return config.DisplayClientHint(a.params.Hint)
 		}
-		return fmt.Sprintf("%s не может стабильно открыть адаптер или порт — проверьте логи и конфиг.", a.params.Name)
+		return fmt.Sprintf(i18n.Text("%s не может стабильно открыть адаптер или порт — проверьте логи и конфиг.",
+			"%s cannot keep its adapter or port available. Check the logs and configuration."), a.params.Name)
 	case StateConfigError:
 		if reason := a.snapshotConfigErr(); reason != "" {
-			return fmt.Sprintf("%s не запускается — конфиг отвергнут: %s", a.params.Name, reason)
+			return fmt.Sprintf(i18n.Text("%s не запускается — конфиг отвергнут: %s", "%s cannot start. Its configuration was rejected: %s"), a.params.Name, reason)
 		}
-		return fmt.Sprintf("%s не запускается из-за ошибки конфига — откройте wizard [w] и проверьте параметры.", a.params.Name)
+		return fmt.Sprintf(i18n.Text("%s не запускается из-за ошибки конфига — откройте wizard [w] и проверьте параметры.",
+			"%s cannot start because of a configuration error. Check its settings in Advanced Wizard [w]."), a.params.Name)
 	}
 	return ""
 }
@@ -265,23 +271,24 @@ outer:
 
 		a.state.Store(int32(StateStarting))
 		runner := process.NewRunner(process.RunnerSpec{
-			Name:                  a.params.Name,
-			Client:                a.params.Client,
-			Source:                a.params.Source,
-			Path:                  a.params.Path,
-			Args:                  a.params.Args,
-			StopSignal:            a.params.StopSignal,
-			ShutdownTimeout:       a.params.ShutdownTimeout,
-			PreStart:              a.params.PreStart,
-			PacketLogPolicy:       a.params.PacketLogPolicy,
-			DNSLogPolicy:          a.params.DNSLogPolicy,
-			ProxyClientsByPort:    a.params.ProxyClientsByPort,
-			ProxyTransitionActive: a.params.ProxyTransitionActive,
-			OnUpstreamReject:      a.params.OnUpstreamReject,
-			OnUnderlayFlowFailure: a.params.OnUnderlayFlowFailure,
-			EgressOwner:           a.params.EgressOwner,
-			OnEgressFailure:       a.params.OnEgressFailure,
-			ResolvePeerProcess:    discover.LoopbackConnectorProcess,
+			Name:                   a.params.Name,
+			Client:                 a.params.Client,
+			Source:                 a.params.Source,
+			Path:                   a.params.Path,
+			Args:                   a.params.Args,
+			StopSignal:             a.params.StopSignal,
+			ShutdownTimeout:        a.params.ShutdownTimeout,
+			PreStart:               a.params.PreStart,
+			PacketLogPolicy:        a.params.PacketLogPolicy,
+			DNSLogPolicy:           a.params.DNSLogPolicy,
+			ProxyClientsByPort:     a.params.ProxyClientsByPort,
+			ProxyTransitionActive:  a.params.ProxyTransitionActive,
+			OnUpstreamReject:       a.params.OnUpstreamReject,
+			OnUnderlayFlowFailure:  a.params.OnUnderlayFlowFailure,
+			OnRuleSetReloadFailure: a.params.OnRuleSetReloadFailure,
+			EgressOwner:            a.params.EgressOwner,
+			OnEgressFailure:        a.params.OnEgressFailure,
+			ResolvePeerProcess:     discover.LoopbackConnectorProcess,
 		}, bus, log)
 
 		startedAt := time.Now()

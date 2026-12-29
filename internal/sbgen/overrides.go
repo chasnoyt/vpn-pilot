@@ -250,10 +250,19 @@ func ensureDNSStormGuard(root map[string]any) map[string]any {
 	}
 
 	existing := routeRulesAsAny(route["rules"])
+	// An insertion can push the original guard past the head. If it is
+	// still identifiable, neither head slot needs a positional guess.
+	guardFound := false
+	for _, item := range existing {
+		if rule, ok := item.(map[string]any); ok && isDNSResolverBypassRule(rule) && portIs53(rule["port"]) {
+			guardFound = true
+			break
+		}
+	}
 	rules := make([]any, 0, len(existing)+2)
 	rules = append(rules, tunPeerDNSRule(), dnsResolverBypassRule())
 	for i, item := range existing {
-		if shouldDropDNSStormGuardCandidate(i, item) {
+		if shouldDropDNSStormGuardCandidate(i <= 1 && !guardFound, item) {
 			continue
 		}
 		rules = append(rules, item)
@@ -293,7 +302,7 @@ func routeRulesAsAny(v any) []any {
 //     this shape behind. The SAME shape appended by the user further down
 //     (extra_route_rules) is deliberately kept: position is the only
 //     provenance signal we have, and index 0-1 belong to the generator.
-func shouldDropDNSStormGuardCandidate(index int, item any) bool {
+func shouldDropDNSStormGuardCandidate(suspectHead bool, item any) bool {
 	rule, ok := item.(map[string]any)
 	if !ok {
 		return false
@@ -311,7 +320,7 @@ func shouldDropDNSStormGuardCandidate(index int, item any) bool {
 	// Head positions belong to the generator: a patched copy that lost its
 	// identity (swapped process list under the old guard shape, swapped
 	// rule-set tag under the current one) still gets cleared there.
-	return index <= 1 && hasPort && (ruleHasProcessName(rule) || ruleHasRuleSet(rule))
+	return suspectHead && hasPort && (ruleHasProcessName(rule) || ruleHasRuleSet(rule))
 }
 
 func ruleHasRuleSet(rule map[string]any) bool {

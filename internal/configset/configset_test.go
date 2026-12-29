@@ -168,6 +168,23 @@ func TestDefaultAlias(t *testing.T) {
 	}
 }
 
+func TestEnsureEntry_CollisionFitsAliasLimit(t *testing.T) {
+	var reg Registry
+	stem := strings.Repeat("я", MaxAliasRunes)
+	for _, suffix := range []string{"-a", "-b", "-c"} {
+		entry, added := reg.EnsureEntry(stem+suffix+".yaml", "", "")
+		if !added {
+			t.Fatal("distinct config not registered")
+		}
+		if err := ValidateAlias(entry.Alias); err != nil {
+			t.Fatalf("generated alias rejected: %v", err)
+		}
+		if got, ok := reg.ByAlias(entry.Alias); !ok || got.Path != entry.Path {
+			t.Fatal("alias does not uniquely identify its config")
+		}
+	}
+}
+
 func TestEnsureEntryIsIdempotentAndAvoidsAliasCollision(t *testing.T) {
 	dir := t.TempDir()
 	a := writeFile(t, dir, "config.yaml", validYAML(t))

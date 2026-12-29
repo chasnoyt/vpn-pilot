@@ -12,6 +12,7 @@ import (
 
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/events"
+	"singbox-watchdog/internal/i18n"
 	"singbox-watchdog/internal/logger"
 	"singbox-watchdog/internal/process"
 )
@@ -188,7 +189,7 @@ func (a *attachActivator) Hint() string {
 		return ""
 	}
 	if a.spec.Hint != "" {
-		return a.spec.Hint
+		return config.DisplayClientHint(a.spec.Hint)
 	}
 	return a.defaultHint()
 }
@@ -197,14 +198,15 @@ func (a *attachActivator) defaultHint() string {
 	switch a.spec.Type {
 	case config.TypeTunnel:
 		if a.spec.Profile != "" {
-			return fmt.Sprintf("Запустите %s и подключитесь к профилю %q (адаптер %q не виден).",
+			return fmt.Sprintf(i18n.Text("Запустите %s и подключитесь к профилю %q (адаптер %q не виден).",
+				"Start %s and connect to profile %q (adapter %q was not detected)."),
 				a.name, a.spec.Profile, a.spec.Adapter)
 		}
-		return fmt.Sprintf("Запустите %s (адаптер %q не виден).", a.name, a.spec.Adapter)
+		return fmt.Sprintf(i18n.Text("Запустите %s (адаптер %q не виден).", "Start %s (adapter %q was not detected)."), a.name, a.spec.Adapter)
 	case config.TypeProxy:
-		return fmt.Sprintf("Запустите %s (порт %d не отвечает).", a.name, a.spec.Port)
+		return fmt.Sprintf(i18n.Text("Запустите %s (порт %d не отвечает).", "Start %s (port %d is not responding)."), a.name, a.spec.Port)
 	}
-	return fmt.Sprintf("Запустите %s — адаптер или порт недоступны.", a.name)
+	return fmt.Sprintf(i18n.Text("Запустите %s — адаптер или порт недоступны.", "Start %s. Its adapter or port is unavailable."), a.name)
 }
 
 func (a *attachActivator) Start(ctx context.Context, log zerolog.Logger, bus *events.Bus) (<-chan struct{}, error) {
@@ -407,8 +409,7 @@ func (a *attachActivator) emitProxyDownAlert(bus *events.Bus) {
 	}
 	name := displayClientName(a.name)
 	msg, suggestion := a.proxyDownCopy(name)
-	select {
-	case bus.Events <- events.Event{
+	bus.Publish(events.Event{
 		Kind: events.RuntimeAlert,
 		At:   time.Now(),
 		RuntimeAlert: events.ConfigFinding{
@@ -418,9 +419,7 @@ func (a *attachActivator) emitProxyDownAlert(bus *events.Bus) {
 			Message:    msg,
 			Suggestion: suggestion,
 		},
-	}:
-	default:
-	}
+	})
 }
 
 // proxyDownCopy splits the finding into INFO (what happened) and CTA (what to

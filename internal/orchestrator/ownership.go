@@ -25,11 +25,11 @@ var liveOwnershipSnapshot = routediag.LiveSnapshot
 // findings against the *initial* profile's client list — proxyTransitions.mark
 // then targeted the wrong client, distorting port-degradation suppression
 // downstream (B63).
-func (o *Orchestrator) startOwnershipMonitorLoop(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startOwnershipMonitorLoop(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || o.cfg().SingBox.ConfigMode != config.SingBoxConfigModeAuto {
 		return nil
 	}
-	updates := make(chan string, 1)
+	updates := newProfileUpdates()
 	go func() {
 		ticker := time.NewTicker(ownershipCheckInterval)
 		defer ticker.Stop()
@@ -77,6 +77,10 @@ type ownershipMonitorState struct {
 	// pre-condition 4). Net effect: at most one arbitration-driven restart
 	// per arbRestartMinInterval, even for a persisting conflict.
 	lastArbRestart time.Time
+
+	// arbPausedOffline: arbitration is paused for a missing uplink and has
+	// said so once this outage.
+	arbPausedOffline bool
 }
 
 func newOwnershipMonitorState() *ownershipMonitorState {
@@ -464,8 +468,5 @@ func (o *Orchestrator) emitAlertOnlyOwnershipFindingsForProfile(status ownership
 }
 
 func (o *Orchestrator) emitRuntimeAlert(f events.ConfigFinding) {
-	select {
-	case o.bus.Events <- events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f}:
-	default:
-	}
+	o.bus.Publish(events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f})
 }

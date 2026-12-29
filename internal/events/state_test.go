@@ -1,9 +1,67 @@
 package events
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
+
+func alertEvent(field, client string, level Severity) Event {
+	return Event{Kind: RuntimeAlert, RuntimeAlert: ConfigFinding{Level: level, Field: field, Client: client}}
+}
+
+// An alert is raised once and withdrawn once. Losing either send to a full
+// Events queue would hide a fault or leave its chip up for good, so both are
+// board state — and so are the one-shot answers the TUI waits for.
+func TestPublishKeepsOneShotEventsWhenEventsIsFull(t *testing.T) {
+	bus := NewBus()
+	for len(bus.Events) < cap(bus.Events) {
+		bus.Events <- Event{Kind: ProbeChecked}
+	}
+	bus.Publish(alertEvent("runtime.uplink", "", SevWarn))
+	bus.Publish(alertEvent("tunnel-health:vpn", "vpn", SevWarn))
+	bus.Publish(alertEvent("Tunnel-Health:VPN", "VPN", SevInfo)) // the TUI ignores case too
+	bus.Publish(Event{Kind: ConfigChecked, Findings: []ConfigFinding{{Field: "a"}}})
+	bus.Publish(Event{Kind: TraceURLChecked, TraceURL: TraceURLResult{URL: "https://example.com"}})
+
+	got := map[string]Event{}
+	for _, e := range bus.State.Snapshot() {
+		key, _ := StateKey(e)
+		got[key] = e
+	}
+	if len(got) != 4 {
+		t.Fatalf("board holds %d entries, want 4 (two alerts, findings, trace): %v", len(got), got)
+	}
+	if e, ok := got["alert:tunnel-health:vpn\x00vpn"]; !ok || e.RuntimeAlert.Level != SevInfo {
+		t.Errorf("tunnel alert on the board = %+v (present=%v), want its withdrawal", e.RuntimeAlert, ok)
+	}
+	if e := got["alert:runtime.uplink\x00"]; e.RuntimeAlert.Level != SevWarn {
+		t.Errorf("uplink alert on the board = %+v, want it raised", e.RuntimeAlert)
+	}
+}
+
+// Some alert fields carry a PID, so the board must not remember every withdrawn
+// alert of a months-long run; an active one is never forgotten.
+func TestStateBoardForgetsOldWithdrawnAlertsOnly(t *testing.T) {
+	b := NewStateBoard()
+	b.Record(alertEvent("active", "", SevError))
+	const n = 10 * maxClearedAlerts
+	for i := 0; i < n; i++ {
+		field := fmt.Sprintf("leak.%d", i)
+		b.Record(alertEvent(field, "karing", SevWarn))
+		b.Record(alertEvent(field, "", SevInfo)) // no client named: covers every client
+	}
+	snap := b.Snapshot()
+	if len(snap) != maxClearedAlerts+1 {
+		t.Fatalf("board holds %d entries, want the active alert and %d withdrawals", len(snap), maxClearedAlerts)
+	}
+	if snap[0].RuntimeAlert.Field != "active" {
+		t.Errorf("oldest entry = %+v, want the still active alert", snap[0].RuntimeAlert)
+	}
+	if last, want := snap[len(snap)-1].RuntimeAlert.Field, fmt.Sprintf("leak.%d", n-1); last != want {
+		t.Errorf("newest entry = %q, want %q", last, want)
+	}
+}
 
 // The B124 contract: a state event published while bus.Events is full is not
 // lost — it is on the board, stamped, and the board signals a change — and

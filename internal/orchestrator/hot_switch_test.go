@@ -77,6 +77,16 @@ func hotAutoCfg(t *testing.T, dir string) *config.Config {
 func runHotOrchestrator(t *testing.T, cfg *config.Config, fake *fakeSelectorClient) (
 	cmds *events.Commands, built chan *startSignalActivator, switched chan events.Event, shutdown func()) {
 	t.Helper()
+	return runHotOrchestratorWith(t, cfg, fake, func(name string) activator.Activator {
+		return newMockActivator(name, nil, nil)
+	})
+}
+
+// runHotOrchestratorWith is runHotOrchestrator with the clash client and the
+// client activators chosen by the test.
+func runHotOrchestratorWith(t *testing.T, cfg *config.Config, clash clashSelectorClient, newClient func(name string) activator.Activator) (
+	cmds *events.Commands, built chan *startSignalActivator, switched chan events.Event, shutdown func()) {
+	t.Helper()
 	bus := events.NewBus()
 	cmds = events.NewCommands()
 	built = make(chan *startSignalActivator, 4)
@@ -104,14 +114,14 @@ func runHotOrchestrator(t *testing.T, cfg *config.Config, fake *fakeSelectorClie
 
 	o := New(cfg, bus, cmds, zerolog.Nop())
 	o.activatorFactory = func(name string, _ config.ClientSpec, _ config.Supervisor) (activator.Activator, error) {
-		return newMockActivator(name, nil, nil), nil
+		return newClient(name), nil
 	}
 	o.singBoxActivatorFactory = func(_, _ string) activator.Activator {
 		a := newStartSignalActivator("sing-box")
 		built <- a
 		return a
 	}
-	o.clashFactory = func() clashSelectorClient { return fake }
+	o.clashFactory = func() clashSelectorClient { return clash }
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	done := make(chan error, 1)

@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"singbox-watchdog/internal/configset"
+	"singbox-watchdog/internal/i18n"
 )
 
 // Startup config menu.
@@ -86,7 +87,7 @@ type configPickerModel struct {
 func newConfigPickerModel(p StartupPicker, now time.Time) *configPickerModel {
 	ti := textinput.New()
 	ti.Prompt = "file> "
-	ti.Placeholder = "config.office.yaml — путь или имя файла"
+	ti.Placeholder = configPathPlaceholder()
 	ti.CharLimit = 300
 	ti.SetWidth(60)
 	ti.Focus()
@@ -215,9 +216,9 @@ func (m *configPickerModel) updateAlias(key tea.KeyMsg, sc string) (tea.Model, t
 		m.mode = pickerModeList
 		m.pending = ""
 		m.input.Prompt = "file> "
-		m.input.Placeholder = "config.office.yaml — путь или имя файла"
+		m.input.Placeholder = configPathPlaceholder()
 		m.input.SetValue("")
-		m.setStatus("отменено: конфиг не добавлен", 0)
+		m.setStatus(i18n.Text("отменено: конфиг не добавлен", "Config registration canceled."), 0)
 		return m, nil
 	case "enter":
 		alias := strings.TrimSpace(m.input.Value())
@@ -227,7 +228,7 @@ func (m *configPickerModel) updateAlias(key tea.KeyMsg, sc string) (tea.Model, t
 		path := m.pending
 		if m.save != nil {
 			if err := m.save(alias, path); err != nil {
-				m.setStatus("алиас: "+err.Error(), 3)
+				m.setStatus(i18n.Text("алиас: ", "Alias: ")+err.Error(), 3)
 				return m, nil
 			}
 		}
@@ -236,7 +237,7 @@ func (m *configPickerModel) updateAlias(key tea.KeyMsg, sc string) (tea.Model, t
 		m.mode = pickerModeList
 		m.input.SetValue("")
 		m.input.Prompt = "file> "
-		m.input.Placeholder = "config.office.yaml — путь или имя файла"
+		m.input.Placeholder = configPathPlaceholder()
 		return m.chooseConfig(path)
 	}
 	var cmd tea.Cmd
@@ -251,7 +252,7 @@ func (m *configPickerModel) selectIndex(i int) (tea.Model, tea.Cmd) {
 	c := m.choices[i]
 	m.focus = i
 	if c.Missing {
-		m.setStatus("файла нет на диске: "+c.Path, 3)
+		m.setStatus(i18n.Text("файла нет на диске: ", "File not found: ")+c.Path, 3)
 		return m, nil
 	}
 	return m.chooseConfig(c.Path)
@@ -311,7 +312,7 @@ func (m *configPickerModel) updateProfile(sc string) (tea.Model, tea.Cmd) {
 // real config loader). Only after both pass is an alias requested.
 func (m *configPickerModel) submitPath(raw string) (tea.Model, tea.Cmd) {
 	if m.validate == nil {
-		m.setStatus("проверка конфигов недоступна в этой сборке", 3)
+		m.setStatus(i18n.Text("проверка конфигов недоступна в этой сборке", "Config validation is unavailable in this build."), 3)
 		return m, nil
 	}
 	path, warnings, err := m.validate(raw)
@@ -333,10 +334,10 @@ func (m *configPickerModel) submitPath(raw string) (tea.Model, tea.Cmd) {
 	m.input.Prompt = "alias> "
 	m.input.Placeholder = configset.DefaultAlias(path)
 	m.input.SetValue("")
-	msg := "конфиг валиден: " + filepath.Base(path) + " — задайте алиас (Enter = «" + m.input.Placeholder + "»)"
+	msg := fmt.Sprintf(i18n.Text("конфиг валиден: %s — задайте алиас (Enter = «%s»)", "%s is valid. Enter an alias or press Enter to use %q."), filepath.Base(path), m.input.Placeholder)
 	kind := 1
 	if len(warnings) > 0 {
-		msg += "; предупреждений: " + fmt.Sprint(len(warnings)) + " — " + strings.TrimSpace(firstLine(warnings[0]))
+		msg += fmt.Sprintf(i18n.Text("; предупреждений: %d — %s", " Warnings (%d): %s"), len(warnings), strings.TrimSpace(firstLine(warnings[0])))
 		kind = 2
 	}
 	m.setStatus(msg, kind)
@@ -406,7 +407,7 @@ func (m *configPickerModel) renderString(width, height int, alerts []StartupAler
 
 func (m *configPickerModel) renderChoices(width int) string {
 	if len(m.choices) == 0 {
-		return lvlWarnStyle.Render("Ни одного конфига не зарегистрировано — введите путь ниже.")
+		return lvlWarnStyle.Render(i18n.Text("Ни одного конфига не зарегистрировано — введите путь ниже.", "No configs registered. Enter a file path below."))
 	}
 	aliasW := 0
 	for _, c := range m.choices {
@@ -429,7 +430,7 @@ func (m *configPickerModel) renderChoices(width int) string {
 		alias := padRight(c.Alias, aliasW)
 		note := c.Note
 		if c.Missing {
-			note = "файл отсутствует"
+			note = i18n.Text("файл отсутствует", "File missing")
 			if c.Note != "" {
 				note += " — " + c.Note
 			}
@@ -448,12 +449,12 @@ func (m *configPickerModel) renderChoices(width int) string {
 
 func (m *configPickerModel) renderDetail(width int) string {
 	if m.mode == pickerModeAlias {
-		return dimStyle.Render("новый конфиг: " + truncateTail(m.pending, maxInt(20, width-16)))
+		return dimStyle.Render(i18n.Text("новый конфиг: ", "New config: ") + truncateTail(m.pending, maxInt(20, width-16)))
 	}
 	if m.focus < 0 || m.focus >= len(m.choices) {
 		return dimStyle.Render(" ")
 	}
-	return dimStyle.Render("файл: " + truncateTail(m.choices[m.focus].Path, maxInt(20, width-8)))
+	return dimStyle.Render(i18n.Text("файл: ", "File: ") + truncateTail(m.choices[m.focus].Path, maxInt(20, width-8)))
 }
 
 func (m *configPickerModel) renderStatus(width int) string {
@@ -471,17 +472,22 @@ func (m *configPickerModel) renderStatus(width int) string {
 
 func (m *configPickerModel) renderLegend(now time.Time) string {
 	if m.mode == pickerModeAlias {
-		return lipgloss.NewStyle().Bold(true).Foreground(colOK).Render("[enter] сохранить алиас") +
-			dimStyle.Render("   [esc] назад   [ctrl+c] выход")
+		return lipgloss.NewStyle().Bold(true).Foreground(colOK).Render(i18n.Text("[enter] сохранить алиас", "[enter] save alias")) +
+			dimStyle.Render(i18n.Text("   [esc] назад   [ctrl+c] выход", "   [esc] back   [ctrl+c] quit"))
 	}
-	legend := lipgloss.NewStyle().Bold(true).Foreground(colOK).Render("[enter] выбрать конфиг") +
-		dimStyle.Render("   [1..9] выбор   [↑↓] листать   имя файла — добавить свой   [ctrl+c] выход")
+	legend := lipgloss.NewStyle().Bold(true).Foreground(colOK).Render(i18n.Text("[enter] выбрать конфиг", "[enter] select config")) +
+		dimStyle.Render(i18n.Text("   [1..9] выбор   [↑↓] листать   имя файла — добавить свой   [ctrl+c] выход",
+			"   [1..9] select   [↑↓] move   type path to add   [ctrl+c] quit"))
 	if s := m.secondsLeft(now); s > 0 {
 		alias := ""
 		if m.focus >= 0 && m.focus < len(m.choices) {
 			alias = m.choices[m.focus].Alias
 		}
-		legend += "\n" + lvlWarnStyle.Render(fmt.Sprintf("без нажатий стартую «%s» через %d с", alias, s))
+		legend += "\n" + lvlWarnStyle.Render(fmt.Sprintf(i18n.Text("без нажатий стартую «%s» через %d с", "Starting %q in %ds"), alias, s))
 	}
 	return legend
+}
+
+func configPathPlaceholder() string {
+	return i18n.Text("config.office.yaml — путь или имя файла", "config.office.yaml — path or filename")
 }

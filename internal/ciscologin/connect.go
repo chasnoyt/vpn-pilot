@@ -198,6 +198,7 @@ func attempt(ctx context.Context, st *Store, set Settings, dial dialFunc, echo i
 		time.Now().Format("2006-01-02 15:04:05"), set.Host, set.Username, which, clock, skew))
 
 	rotated := false
+	var promotionErr error
 	in := Input{
 		Username: set.Username, Group: set.Group, Password: loginPw,
 		Patterns: patterns, Decode: decodeOutput, Log: logf, Timing: tm,
@@ -205,6 +206,7 @@ func attempt(ctx context.Context, st *Store, set Settings, dial dialFunc, echo i
 			switch {
 			case usePending:
 				if err := st.PromotePending(time.Now()); err != nil {
+					promotionErr = err
 					logf("  ERROR: cannot store the confirmed password as current: " + err.Error())
 					return
 				}
@@ -216,6 +218,7 @@ func attempt(ctx context.Context, st *Store, set Settings, dial dialFunc, echo i
 		},
 		OnChangeAccepted: func() {
 			if err := st.PromotePending(time.Now()); err != nil {
+				promotionErr = err
 				logf("  ERROR: cannot store the new password as current (it stays pending): " + err.Error())
 				return
 			}
@@ -225,6 +228,10 @@ func attempt(ctx context.Context, st *Store, set Settings, dial dialFunc, echo i
 	}
 	if set.generates() {
 		in.NewPassword = func() (string, error) {
+			// The pending file still holds the only confirmed password.
+			if promotionErr != nil {
+				return "", promotionErr
+			}
 			p, err := GeneratePassword(set.passwordLength(), set.Username)
 			if err != nil {
 				return "", err
@@ -289,7 +296,7 @@ func attempt(ctx context.Context, st *Store, set Settings, dial dialFunc, echo i
 		}
 	}
 	if res.LoginAccepted {
-		state.TryPendingNext = false
+		state.TryPendingNext = promotionErr != nil
 	}
 	if startAt != 0 && tunnelOnlyFailure(res) && state.forgiveStart(startAt) {
 		logf("  this start is not counted toward the start brake: the gateway accepted the login, only the tunnel failed")

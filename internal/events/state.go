@@ -2,6 +2,7 @@ package events
 
 import (
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -37,8 +38,19 @@ func NewStateBoard() *StateBoard {
 	return &StateBoard{entries: map[string]Event{}, changed: make(chan struct{}, 1)}
 }
 
+// maxClearedAlerts bounds the withdrawn alerts the board remembers. An alert
+// Field can carry a PID, so the number of distinct ones is not fixed, and a
+// consumer needs a withdrawal only until its next snapshot.
+const maxClearedAlerts = 64
+
+// alertKey is the identity the TUI gives an alert: Field plus Client, ignoring
+// case.
+func alertKey(field, client string) string {
+	return "alert:" + strings.ToLower(strings.TrimSpace(field)) + "\x00" + strings.ToLower(strings.TrimSpace(client))
+}
+
 // StateKey names the board slot an event occupies; ok=false for events that
-// are not state (probes, alerts, snapshots of telemetry) and stay
+// are not state (periodic probes and telemetry snapshots) and stay
 // best-effort.
 func StateKey(e Event) (key string, ok bool) {
 	switch e.Kind {
@@ -59,6 +71,15 @@ func StateKey(e Event) (key string, ok bool) {
 		// Emitted on change only, so a dropped send must not leave the card on
 		// the previous verdict.
 		return "tunnel-data:" + e.TunnelData.Client, true
+	case RuntimeAlert:
+		// Raised once and withdrawn once: a dropped raise hides the fault, a
+		// dropped withdrawal leaves its chip up for good.
+		return alertKey(e.RuntimeAlert.Field, e.RuntimeAlert.Client), true
+	case ConfigChecked:
+		return "config-checked", true
+	case TraceURLChecked:
+		// The TUI shows the trace as running until this answer arrives.
+		return "trace-url", true
 	}
 	return "", false
 }
@@ -75,12 +96,44 @@ func (b *StateBoard) Record(e Event) Event {
 	b.seq++
 	e.Seq = b.seq
 	b.entries[key] = e
+	if e.Kind == RuntimeAlert && e.RuntimeAlert.Level < SevWarn {
+		b.settleClearedAlert(e.RuntimeAlert)
+	}
 	b.mu.Unlock()
 	select {
 	case b.changed <- struct{}{}:
 	default: // a signal is already pending; the consumer will read everything
 	}
 	return e
+}
+
+// settleClearedAlert bounds the alert slots after f was withdrawn. A withdrawal
+// without a Client covers the Field on every client, so the slots it covers go;
+// beyond maxClearedAlerts the oldest withdrawal is forgotten. Active alerts
+// stay. The caller holds b.mu.
+func (b *StateBoard) settleClearedAlert(f ConfigFinding) {
+	everyClient := alertKey(f.Field, "")
+	covers := strings.TrimSpace(f.Client) == ""
+	cleared, oldest := 0, ""
+	for key, e := range b.entries {
+		if e.Kind != RuntimeAlert {
+			continue
+		}
+		if covers && key != everyClient && strings.HasPrefix(key, everyClient) {
+			delete(b.entries, key)
+			continue
+		}
+		if e.RuntimeAlert.Level >= SevWarn {
+			continue
+		}
+		cleared++
+		if oldest == "" || e.Seq < b.entries[oldest].Seq {
+			oldest = key
+		}
+	}
+	if cleared > maxClearedAlerts {
+		delete(b.entries, oldest)
+	}
 }
 
 // Snapshot returns the latest event of every key, oldest first. The caller

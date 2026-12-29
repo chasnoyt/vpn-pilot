@@ -13,6 +13,18 @@
 
 Use `init` to create a new configuration without the TUI. Adapt the [configuration example](config.example.yaml) to declare clients, profiles and policy. In `auto` mode the YAML is the policy and the supervisor generates the effective sing-box configuration. In `manual` mode you supply sing-box JSON and the supervisor reads it.
 
+### Interface language
+
+The interface is in English by default. For Russian, start with `-Language ru`, or set `VPN_PILOT_LANG` for the current PowerShell session:
+
+```powershell
+.\bin\start.ps1 -Language ru
+$env:VPN_PILOT_LANG = 'ru'
+.\bin\watchdog.exe --lang ru check --config .\config.yaml
+```
+
+An explicit option takes precedence over the variable. Profile names, your own hints and messages from Windows or VPN clients are shown as they are. If you build from source, `ui_language` in a [site pack](docs/site-packs.md) sets the default of that build.
+
 ## Choose a client definition
 
 | Setting | Values and purpose |
@@ -26,6 +38,11 @@ Use split routing for native tunnel underlays so sing-box can remain the routing
 ## Routing and DNS
 
 The [YAML example](config.example.yaml) documents `routing`, `access_groups`, DNS servers and optional NRPT rules. A typical arrangement sends resources under a corporate domain through its tunnel and sends general traffic direct or through a local proxy. Give split-DNS domains a resolver reachable over the matching route. Configure a client-down policy where required and verify both the normal exit and the result when an underlay is down.
+
+Two optional settings cover the time when the policy itself is not running or DNS fails:
+
+- `killswitch: true` on a routing rule keeps one Windows Firewall rule that lets the rule's IPv4 networks leave only through the sing-box adapter. The rule stays in place when VPN Pilot stops or crashes. It goes away when no rule in the active configuration asks for it.
+- `host_fallback.names` keeps the listed HTTPS names reachable at their last known address while DNS does not answer for them. VPN Pilot writes a marked block to the Windows hosts file and removes it when DNS recovers or the program stops.
 
 ## Diagnostics
 

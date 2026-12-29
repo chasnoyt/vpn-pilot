@@ -332,7 +332,8 @@ func (r *Registry) EnsureEntry(path, alias, note string) (Entry, bool) {
 		if _, taken := r.ByAlias(candidate); !taken {
 			break
 		}
-		candidate = fmt.Sprintf("%s-%d", base, i)
+		suffix := fmt.Sprintf("-%d", i)
+		candidate = fmt.Sprintf("%.*s%s", MaxAliasRunes-len(suffix), base, suffix)
 	}
 	e := Entry{Alias: candidate, Path: path, Note: note, AddedAt: time.Now()}
 	r.Configs = append(r.Configs, e)

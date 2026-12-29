@@ -158,6 +158,21 @@ func managedCfg(clients map[string]config.ClientSpec, profile string, members []
 	}
 }
 
+func TestWriteNeverReplacesDirectory(t *testing.T) {
+	cfg := managedCfg(map[string]config.ClientSpec{"client": proxyClient(7890)}, "p", []string{"client"})
+	path := filepath.Join(t.TempDir(), "output")
+	cfg.SingBox.EffectivePath = path
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(cfg, "p", nil, path); err == nil {
+		t.Error("Write accepted a directory as the output file")
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Fatal("output directory was removed or replaced")
+	}
+}
+
 func TestBuild_DirectOnlyBootstrapWithoutProfile(t *testing.T) {
 	cfg := &config.Config{
 		SingBox: config.SingBox{

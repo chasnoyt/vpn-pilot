@@ -84,10 +84,7 @@ type bridge struct {
 // neither side deduplicates here.
 func (b *bridge) publishAlert(f events.ConfigFinding) {
 	if b.bus != nil {
-		select {
-		case b.bus.Events <- events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f}:
-		default:
-		}
+		b.bus.Publish(events.Event{Kind: events.RuntimeAlert, At: time.Now(), RuntimeAlert: f})
 	}
 	logger.ForwardRuntimeAlert(b.log, b.bus, f)
 }
@@ -413,9 +410,9 @@ func (b *bridge) dialFallback(ctx context.Context, target string) (net.Conn, err
 	if err != nil {
 		return nil, err
 	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil {
-		return nil, err
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || port == 0 {
+		return nil, fmt.Errorf("invalid SOCKS5 destination port %q", portStr)
 	}
 	if len(host) > 255 {
 		return nil, fmt.Errorf("hostname too long for SOCKS5")

@@ -8,6 +8,7 @@ import (
 
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/events"
+	"singbox-watchdog/internal/i18n"
 )
 
 const (
@@ -91,10 +92,14 @@ func (g *Guard) probeOnce(ctx context.Context, bus *events.Bus, c TunnelClient) 
 		if g.transitionToZombie(c.Name) {
 			if r.dns.state == sigFail {
 				g.log(LevelWarn, fmt.Sprintf("%s: client=%s adapter=%q Up but DNS unreachable [%s] — manual reconnect suggested", logPrefix, c.Name, c.Adapter, strings.Join(dns, ",")))
+				g.emitZombieAlert(bus, c)
 			} else {
 				g.log(LevelWarn, fmt.Sprintf("%s: client=%s adapter=%q Up but %s — manual reconnect suggested", logPrefix, c.Name, c.Adapter, r.signals()))
+				g.emitZombieAlertMsg(bus, c, fmt.Sprintf(i18n.Text(
+					"Туннель %q активен, одна проверка осталась без ответа (%s)",
+					"Tunnel %q is Up but one probe received no reply (%s)"), c.Name, r.signals()),
+					manualHintForKind(c.Kind))
 			}
-			g.emitZombieAlert(bus, c)
 		}
 
 	default:
@@ -201,8 +206,7 @@ func (g *Guard) emitZombieAlertMsg(bus *events.Bus, c TunnelClient, msg, suggest
 	if bus == nil {
 		return
 	}
-	select {
-	case bus.Events <- events.Event{
+	bus.Publish(events.Event{
 		Kind: events.RuntimeAlert,
 		At:   g.nowFn(),
 		RuntimeAlert: events.ConfigFinding{
@@ -212,9 +216,7 @@ func (g *Guard) emitZombieAlertMsg(bus *events.Bus, c TunnelClient, msg, suggest
 			Suggestion: suggestion,
 			Client:     c.Name,
 		},
-	}:
-	default:
-	}
+	})
 }
 
 // clearAlert pushes a SevInfo RuntimeAlert with the same Field as the
@@ -225,8 +227,7 @@ func (g *Guard) clearAlert(bus *events.Bus, c TunnelClient) {
 	if bus == nil {
 		return
 	}
-	select {
-	case bus.Events <- events.Event{
+	bus.Publish(events.Event{
 		Kind: events.RuntimeAlert,
 		At:   g.nowFn(),
 		RuntimeAlert: events.ConfigFinding{
@@ -235,9 +236,7 @@ func (g *Guard) clearAlert(bus *events.Bus, c TunnelClient) {
 			Message: fmt.Sprintf("tunnel %q is healthy", c.Name),
 			Client:  c.Name,
 		},
-	}:
-	default:
-	}
+	})
 }
 
 // manualHintForKind picks the user-action string for the zombie alert.

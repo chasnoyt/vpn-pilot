@@ -127,6 +127,18 @@ func TestSeatsForConfig_ReadsExtraInbounds(t *testing.T) {
 	}
 }
 
+func TestSweep_ProcessSnapshotFailureDoesNotEvictPilot(t *testing.T) {
+	var closed []Socket
+	var alerts []events.ConfigFinding
+	g := evictingGuard(healthyRows(), &alerts, &closed, nil)
+	g.notify = nil
+	g.procs = func() ([]winproc.ProcessInfo, error) { return nil, fmt.Errorf("snapshot failed") }
+	g.sweep(testDoors, testSeats)
+	if len(closed) != 0 || len(alerts) != 0 {
+		t.Fatalf("unreadable process table caused %d pilot socket closures and %d alerts", len(closed), len(alerts))
+	}
+}
+
 func TestInspect_HealthyMachineReportsNothing(t *testing.T) {
 	g := testGuard(healthyRows(), nil)
 	rep := g.Inspect(testDoors, testSeats)

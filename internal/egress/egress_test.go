@@ -89,6 +89,7 @@ func TestLookup_endToEnd(t *testing.T) {
 	l := NewLookuper(2 * time.Second)
 	l.PrimaryURL = primary.URL
 	l.V6URL = v6.URL
+	l.V6Client = l.HTTPClient // httptest listens on 127.0.0.1
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -121,6 +122,7 @@ func TestLookup_primaryFailV6OK(t *testing.T) {
 	l := NewLookuper(2 * time.Second)
 	l.PrimaryURL = primary.URL
 	l.V6URL = v6.URL
+	l.V6Client = l.HTTPClient // httptest listens on 127.0.0.1
 
 	info := l.Lookup(context.Background())
 	if info.IP != "" {
@@ -147,6 +149,7 @@ func TestLookup_primaryOKV6Fail(t *testing.T) {
 	l := NewLookuper(2 * time.Second)
 	l.PrimaryURL = primary.URL
 	l.V6URL = v6.URL
+	l.V6Client = l.HTTPClient // httptest listens on 127.0.0.1
 
 	info := l.Lookup(context.Background())
 	if info.IP != "203.0.113.45" {

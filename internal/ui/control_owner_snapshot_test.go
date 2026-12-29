@@ -4,70 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/discover"
 	"singbox-watchdog/internal/routediag"
 	"singbox-watchdog/internal/vpnconfig"
 )
-
-func TestOwnerSnapshotPreviewVariantsContainExpectedMarkers(t *testing.T) {
-	a := renderOwnerSnapshotVariantA(140)
-	for _, want := range []string{
-		"Variant A1: ISSUE + ACTION",
-		"AUTH",
-		"ISSUE",
-		"ACTION",
-		"0.0.0.0/1",
-		"128.0.0.0/1",
-		"hard win",
-		"standby",
-		"OK: no action",
-		"OK: /1 bypasses it",
-	} {
-		if !strings.Contains(a, want) {
-			t.Fatalf("variant A missing %q:\n%s", want, a)
-		}
-	}
-	wideA := renderOwnerSnapshotVariantA(260)
-	fullFix := "FIX: turn off Karing IPv6/TUN. No Pilot IPv6 guard; ::/0 lets Karing win"
-	if !strings.Contains(wideA, "OK: no action; Pilot wins") {
-		t.Fatalf("wide variant A missing full OK text:\n%s", wideA)
-	}
-	if !strings.Contains(wideA, fullFix) {
-		t.Fatalf("wide variant A missing full FIX text %q:\n%s", fullFix, wideA)
-	}
-	for _, want := range []string{
-		"none: IPv4 stays on Pilot",
-		"low: scary but bypassed",
-		"IPv6 bypasses Pilot",
-	} {
-		if !strings.Contains(wideA, want) {
-			t.Fatalf("wide variant A missing problem text %q:\n%s", want, wideA)
-		}
-	}
-}
-
-func TestOwnerSnapshotPreviewIsAOnly(t *testing.T) {
-	out := renderOwnerSnapshotPreview(120)
-	for _, removed := range []string{"Variant B", "Variant C", "Summary verdict", "AUTH compact", "PROBLEMS"} {
-		if strings.Contains(out, removed) {
-			t.Fatalf("owner snapshot preview should only show Variant A family, found %q:\n%s", removed, out)
-		}
-	}
-}
-
-func TestOwnerSnapshotPreviewLineWidths(t *testing.T) {
-	for _, width := range []int{80, 120} {
-		out := renderOwnerSnapshotPreview(width)
-		for i, line := range strings.Split(out, "\n") {
-			if got := ansi.StringWidth(line); got > width {
-				t.Fatalf("width %d line %d rendered width %d: %q", width, i+1, got, line)
-			}
-		}
-	}
-}
 
 func TestControlOwnerSnapshotShowsIssueAndAction(t *testing.T) {
 	m := model{

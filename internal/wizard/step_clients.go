@@ -94,7 +94,7 @@ func (s *clientsStep) viewPicker(m *Model) string {
 		mode := p.Template.RunBy + "/" + p.Template.Type
 		header := fmt.Sprintf("%s%-26s %s  %s", marker, p.Display, dimStyle.Render(mode), dimStyle.Render("kind="+p.Template.Kind))
 		lines = append(lines, header)
-		lines = append(lines, dimStyle.Render("    "+p.Description))
+		lines = append(lines, dimStyle.Render("    "+p.description.String()))
 	}
 	lines = append(lines,
 		"",

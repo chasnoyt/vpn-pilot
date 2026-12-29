@@ -4,6 +4,7 @@
 package routingmaster
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"singbox-watchdog/internal/config"
+	"singbox-watchdog/internal/i18n"
 	"singbox-watchdog/internal/keyinput"
 )
 
@@ -205,10 +207,15 @@ func (m *Model) handleDiscoverKey(msg tea.KeyMsg) tea.Cmd {
 		if m.applyFirstProposal() {
 			m.step = stepGroups
 		} else {
-			m.err = "Нет предложений access_groups из найденных VPN профилей."
+			m.err = noSuggestedAccessGroups()
 		}
 	}
 	return nil
+}
+
+func noSuggestedAccessGroups() string {
+	return i18n.Text("Нет предложений access_groups из найденных VPN профилей.",
+		"No access groups were suggested by the detected VPN profiles.")
 }
 
 func (m *Model) handleDefaultKey(msg tea.KeyMsg) tea.Cmd {
@@ -245,7 +252,7 @@ func (m *Model) handleGroupsKey(msg tea.KeyMsg) tea.Cmd {
 		}
 	case "p":
 		if !m.applyFirstProposal() {
-			m.err = "Нет предложений access_groups из найденных VPN профилей."
+			m.err = noSuggestedAccessGroups()
 		}
 	case "x", "delete":
 		if name := m.selectedGroupName(); name != "" {
@@ -307,7 +314,7 @@ func (m *Model) handleReviewKey(msg tea.KeyMsg) tea.Cmd {
 
 func (m *Model) save() tea.Cmd {
 	if m.cfg == nil || m.savePath == "" || m.saveFn == nil {
-		m.err = "Не задан путь config.yaml для сохранения."
+		m.err = i18n.Text("Не задан путь config.yaml для сохранения.", "Set a path for config.yaml before saving.")
 		return nil
 	}
 	// B64: snapshot the fields we are about to mutate BEFORE touching m.cfg, so
@@ -505,11 +512,11 @@ func (m *Model) backspaceEditField() {
 func (m *Model) commitGroupEdit() error {
 	name := strings.TrimSpace(m.edit.Name)
 	if name == "" {
-		return fmt.Errorf("Имя access_group обязательно.")
+		return errors.New(i18n.Text("Имя access_group обязательно.", "Enter a name for the access group."))
 	}
 	target := strings.TrimSpace(m.edit.Target)
 	if target == "" {
-		return fmt.Errorf("Target обязателен.")
+		return errors.New(i18n.Text("Target обязателен.", "Choose a route target."))
 	}
 	if old := m.selectedGroupName(); old != "" && old != name && m.editSource == "edit" {
 		delete(m.groups, old)
@@ -534,7 +541,7 @@ func (m *Model) renderDiscover() string {
 	lines := []string{
 		titleStyle.Render(" Routing Setup Master "),
 		"",
-		fmt.Sprintf("Активный профиль: %s", fallback(m.snapshot.ActiveProfile, "(none)")),
+		fmt.Sprintf(i18n.Text("Активный профиль: %s", "Active profile: %s"), fallback(m.snapshot.ActiveProfile, "(none)")),
 	}
 	if m.snapshot.Scanning {
 		lines = append(lines, warnStyle.Render("Discovery refresh is running: adapters, ports, binaries, VPN profile hints."))
@@ -583,7 +590,8 @@ func (m *Model) renderDefault() string {
 	lines := []string{
 		titleStyle.Render(" Default Route "),
 		"",
-		"Выберите маршрут для трафика, который не попал в access_groups или exact routing.rules.",
+		i18n.Text("Выберите маршрут для трафика, который не попал в access_groups или exact routing.rules.",
+			"Choose a route for traffic that matches neither an access group nor an explicit routing rule."),
 		"",
 	}
 	for i, opt := range m.defaultOptions {
@@ -605,7 +613,8 @@ func (m *Model) renderGroups() string {
 	lines := []string{
 		titleStyle.Render(" Access Groups "),
 		"",
-		"Группы описывают домены, CIDR и DNS, которые должны идти через выбранный target.",
+		i18n.Text("Группы описывают домены, CIDR и DNS, которые должны идти через выбранный target.",
+			"Access groups specify the domains, CIDRs, and DNS that use a route target."),
 		"",
 	}
 	if len(m.groupNames) == 0 {
@@ -692,10 +701,12 @@ func (m *Model) renderManual() string {
 		"",
 		warnStyle.Render("Manual mode is read-only here."),
 		"",
-		"Маршрутизация сейчас живет в пользовательском sing-box JSON.",
-		"Routing Setup Master редактирует только auto-mode routing policy в config.yaml.",
+		i18n.Text("Маршрутизация сейчас живет в пользовательском sing-box JSON.", "The current routing policy comes from your sing-box JSON."),
+		i18n.Text("Routing Setup Master редактирует только auto-mode routing policy в config.yaml.",
+			"Routing Master edits the auto-mode routing policy in config.yaml."),
 		"",
-		"Используйте [w] Advanced Config Wizard, если нужно перейти с manual на auto.",
+		i18n.Text("Используйте [w] Advanced Config Wizard, если нужно перейти с manual на auto.",
+			"Open Advanced Config Wizard [w] to switch from manual to auto mode."),
 		"",
 		"[esc] back to dashboard",
 	}

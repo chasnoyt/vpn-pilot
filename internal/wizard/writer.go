@@ -134,7 +134,7 @@ func Render(cfg *config.Config) ([]byte, error) {
 
 	if cfg.DefaultProfile != "" {
 		b.WriteString("\n")
-		fmt.Fprintf(&b, "default_profile: %s\n", cfg.DefaultProfile)
+		fmt.Fprintf(&b, "default_profile: %s\n", yamlScalar(cfg.DefaultProfile))
 	}
 
 	if len(cfg.AccessGroups) > 0 {
@@ -146,7 +146,7 @@ func Render(cfg *config.Config) ([]byte, error) {
 		b.WriteString("\n")
 		writeRouting(&b, cfg.Routing)
 	}
-	if !cfg.DNS.IsZero() {
+	if !cfg.DNS.IsZero() || cfg.DNS.ForceSystemResolver {
 		b.WriteString("\n")
 		writeDNS(&b, cfg.DNS)
 	}
@@ -169,9 +169,42 @@ func Render(cfg *config.Config) ([]byte, error) {
 	b.WriteString("\n")
 	writeLogging(&b, cfg)
 
-	if cfg.ClashAPI.URL != "" || cfg.ClashAPI.Secret != "" {
+	if cfg.ClashAPI.Enabled != nil || cfg.ClashAPI.URL != "" || cfg.ClashAPI.Secret != "" {
 		b.WriteString("\n")
 		writeClashAPI(&b, cfg)
+	}
+	if !cfg.NRPT.IsZero() {
+		b.WriteString("\nnrpt:\n  rules:\n")
+		for _, r := range cfg.NRPT.Rules {
+			fmt.Fprintf(&b, "    - namespace: %s\n", yamlScalar(r.Namespace))
+			writeNestedStringList(&b, "      name_servers", r.NameServers)
+			if r.Client != "" {
+				fmt.Fprintf(&b, "      client: %s\n", yamlScalar(r.Client))
+				writeNestedStringList(&b, "      client_name_servers", r.ClientNameServers)
+			}
+		}
+	}
+	if len(cfg.HostFallback.Names) > 0 {
+		b.WriteString("\nhost_fallback:\n")
+		writeStringList(&b, "  names", cfg.HostFallback.Names)
+	}
+	if l := cfg.LeakWatch; len(l.KnownBypass) > 0 || l.RedirectSystemProxy != nil || l.Enforce != nil || l.DesktopNotifications != nil {
+		b.WriteString("\nleakwatch:\n")
+		if l.RedirectSystemProxy != nil {
+			fmt.Fprintf(&b, "  redirect_system_proxy: %t\n", *l.RedirectSystemProxy)
+		}
+		if l.Enforce != nil {
+			fmt.Fprintf(&b, "  enforce: %t\n", *l.Enforce)
+		}
+		if l.DesktopNotifications != nil {
+			fmt.Fprintf(&b, "  desktop_notifications: %t\n", *l.DesktopNotifications)
+		}
+		if len(l.KnownBypass) > 0 {
+			b.WriteString("  known_bypass:\n")
+			for _, entry := range l.KnownBypass {
+				fmt.Fprintf(&b, "    - process: %s\n      note: %s\n", yamlScalar(entry.Process), yamlScalar(entry.Note))
+			}
+		}
 	}
 
 	if eb := cfg.EgressBridge; eb.Enabled || eb.Listen != "" || eb.Upstream != "" ||
@@ -203,6 +236,18 @@ func writeSingBox(b *bytes.Buffer, cfg *config.Config) {
 	}
 	if cfg.SingBox.TUNRouteAddress != nil {
 		writeStringList(b, "  tun_route_address", cfg.SingBox.TUNRouteAddress)
+	}
+	if cfg.SingBox.ProfileSwitch == config.ProfileSwitchHot {
+		fmt.Fprintf(b, "  profile_switch: %s\n", cfg.SingBox.ProfileSwitch)
+	}
+	if cfg.SingBox.TUNStack != "" {
+		fmt.Fprintf(b, "  tun_stack: %s\n", cfg.SingBox.TUNStack)
+	}
+	if len(cfg.SingBox.TUNRouteExcludeAddress) > 0 {
+		writeStringList(b, "  tun_route_exclude_address", cfg.SingBox.TUNRouteExcludeAddress)
+	}
+	if len(cfg.SingBox.AdminBypassHosts) > 0 {
+		writeStringList(b, "  admin_bypass_hosts", cfg.SingBox.AdminBypassHosts)
 	}
 	if cfg.SingBox.Cleanup != "" {
 		fmt.Fprintf(b, "  cleanup: %s\n", cfg.SingBox.Cleanup)
@@ -249,16 +294,11 @@ func writeOverrides(b *bytes.Buffer, ov config.Overrides) {
 	if len(ov.Patches) > 0 {
 		b.WriteString("    patches:\n")
 		for _, p := range ov.Patches {
-			fmt.Fprintf(b, "      - { op: %s, path: %s",
-				yamlScalar(p.Op), yamlScalar(p.Path))
+			patch := map[string]any{"op": p.Op, "path": p.Path}
 			if p.Value != nil {
-				raw, _ := yaml.Marshal(p.Value)
-				v := strings.TrimSpace(string(raw))
-				if !strings.Contains(v, "\n") {
-					fmt.Fprintf(b, ", value: %s", v)
-				}
+				patch["value"] = p.Value
 			}
-			b.WriteString(" }\n")
+			fmt.Fprintf(b, "      - %s\n", yamlInlineMap(patch))
 		}
 	}
 }
@@ -293,7 +333,7 @@ func writeClients(b *bytes.Buffer, cfg *config.Config) {
 	b.WriteString("clients:\n")
 	for _, name := range sortedKeys(cfg.Clients) {
 		spec := cfg.Clients[name]
-		fmt.Fprintf(b, "  %s:\n", name)
+		fmt.Fprintf(b, "  %s:\n", yamlScalar(name))
 		writeClientSpec(b, spec)
 	}
 }
@@ -325,6 +365,18 @@ func writeClientSpec(b *bytes.Buffer, spec config.ClientSpec) {
 	}
 	if spec.Port != 0 {
 		fmt.Fprintf(b, "    port: %d\n", spec.Port)
+	}
+	if len(spec.SiblingPorts) > 0 {
+		b.WriteString("    sibling_ports:\n")
+		for _, port := range spec.SiblingPorts {
+			fmt.Fprintf(b, "      - %d\n", port)
+		}
+	}
+	if !spec.OnDown.IsZero() {
+		fmt.Fprintf(b, "    on_down:\n      outbound: %s\n", yamlScalar(spec.OnDown.Outbound))
+		if spec.OnDown.DNS != "" {
+			fmt.Fprintf(b, "      dns: %s\n", yamlScalar(spec.OnDown.DNS))
+		}
 	}
 	if spec.Stop != "" {
 		fmt.Fprintf(b, "    stop: %s\n", spec.Stop)
@@ -372,6 +424,9 @@ func writeRouting(b *bytes.Buffer, r config.Routing) {
 	if r.AutoBootstrap {
 		b.WriteString("  auto_bootstrap: true\n")
 	}
+	if r.AutoProcessBypass != nil {
+		fmt.Fprintf(b, "  auto_process_bypass: %t\n", *r.AutoProcessBypass)
+	}
 	if r.Default != "" {
 		fmt.Fprintf(b, "  default: %s\n", yamlScalar(r.Default))
 	}
@@ -389,6 +444,9 @@ func writeRouting(b *bytes.Buffer, r config.Routing) {
 	for _, rule := range r.Rules {
 		fmt.Fprintf(b, "    - match: %s\n", yamlInlineMap(routeMatchMap(rule.Match)))
 		fmt.Fprintf(b, "      outbound: %s\n", yamlScalar(rule.Outbound))
+		if rule.Killswitch {
+			b.WriteString("      killswitch: true\n")
+		}
 	}
 }
 
@@ -396,7 +454,7 @@ func writeAccessGroups(b *bytes.Buffer, groups map[string]config.AccessGroup) {
 	b.WriteString("access_groups:\n")
 	for _, name := range sortedKeys(groups) {
 		group := groups[name]
-		fmt.Fprintf(b, "  %s:\n", name)
+		fmt.Fprintf(b, "  %s:\n", yamlScalar(name))
 		if group.Via != "" {
 			fmt.Fprintf(b, "    via: %s\n", yamlScalar(group.Via))
 		}
@@ -435,6 +493,18 @@ func routeMatchMap(m config.RouteMatch) map[string]any {
 	}
 	if len(m.ProcessName) > 0 {
 		out["process_name"] = stringSliceAny(m.ProcessName)
+	}
+	if len(m.Network) > 0 {
+		out["network"] = m.Network
+	}
+	if len(m.Port) > 0 {
+		out["port"] = m.Port
+	}
+	if len(m.PortRange) > 0 {
+		out["port_range"] = m.PortRange
+	}
+	if len(m.RuleSet) > 0 {
+		out["rule_set"] = m.RuleSet
 	}
 	return out
 }
@@ -524,6 +594,9 @@ func forceFlowStyle(n *yaml.Node) {
 
 func writeDNS(b *bytes.Buffer, d config.DNS) {
 	b.WriteString("dns:\n")
+	if d.ForceSystemResolver {
+		b.WriteString("  force_system_resolver: true\n")
+	}
 	if len(d.Servers) > 0 {
 		b.WriteString("  servers:\n")
 		for _, s := range d.Servers {
@@ -618,7 +691,7 @@ func writeSecurity(b *bytes.Buffer, s config.Security) {
 		b.WriteString("    clients:\n")
 		for _, name := range sortedKeys(a.Clients) {
 			policy := a.Clients[name]
-			fmt.Fprintf(b, "      %s:\n", name)
+			fmt.Fprintf(b, "      %s:\n", yamlScalar(name))
 			if len(policy.Allow) > 0 {
 				b.WriteString("        allow:\n")
 				for _, ep := range policy.Allow {
@@ -643,16 +716,19 @@ func writeProfiles(b *bytes.Buffer, cfg *config.Config) {
 	b.WriteString("profiles:\n")
 	for _, name := range sortedKeys(cfg.Profiles) {
 		members := cfg.Profiles[name]
-		parts := make([]string, 0, len(members))
-		for _, m := range members {
-			parts = append(parts, m)
-		}
-		fmt.Fprintf(b, "  %s: [%s]\n", name, strings.Join(parts, ", "))
+		fmt.Fprintf(b, "  %s: %s\n", yamlScalar(name), yamlInlineSlice(stringSliceAny(members)))
 	}
 }
 
 func writeSupervisor(b *bytes.Buffer, cfg *config.Config) {
 	b.WriteString("supervisor:\n")
+	if mode := cfg.Supervisor.AdapterWatchMode; mode != "" && mode != config.AdapterWatchModeAuto {
+		fmt.Fprintf(b, "  adapter_watch_mode: %s\n", mode)
+	}
+	if extra := cfg.Supervisor.TUNGuard.ExtraAdapters; len(extra) > 0 {
+		b.WriteString("  tun_guard:\n")
+		writeAccessGroupStringList(b, "    extra_adapters", extra)
+	}
 	if cfg.Supervisor.FixedClients {
 		b.WriteString("  fixed_clients: true\n")
 	}

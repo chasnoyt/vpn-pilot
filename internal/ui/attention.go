@@ -61,6 +61,8 @@ const (
 	attentionAliasRuntimeTUNTCPPlane      = "runtime:tun-tcp-plane"
 	attentionAliasRuntimeUplinkOffline    = "runtime:uplink-offline"
 	attentionAliasRuntimeEgressFailing    = "runtime:egress-failing"
+	attentionAliasRuntimeIPv6Leak         = "runtime:ipv6-leak"
+	attentionAliasRuntimeGeoMismatch      = "runtime:geo-mismatch"
 	attentionAliasRuntimeTunnelDataDead   = "runtime:tunnel-data-dead"
 	attentionAliasRuntimeTunnelDataStuck  = "runtime:tunnel-data-stuck"
 	attentionAliasRuntimeTunnelDataCheck  = "runtime:tunnel-data-check"
@@ -124,6 +126,8 @@ var attentionAliasText = map[string]string{
 	// No %s: the finding is about the egress path, not one configured client;
 	// when one client is to blame the pane line (Suggestion) names it.
 	attentionAliasRuntimeEgressFailing: "egress: outbound connections failing — trace a host [t]",
+	attentionAliasRuntimeIPv6Leak:      "egress: disable IPv6 on the host adapters",
+	attentionAliasRuntimeGeoMismatch:   "egress: check this profile's exit client, then run checks [d]",
 	// tunnel-health data plane: the adapter is Up, traffic does not cross it.
 	// [n] drops and rebuilds the session (it no longer re-runs connect only).
 	attentionAliasRuntimeTunnelDataDead:  "%s: tunnel carries no traffic — reconnect it [n]",
@@ -426,10 +430,7 @@ func (m model) clientAttentionItems() []attentionItem {
 		if stateIsHealthy(st) {
 			continue
 		}
-		text := c.Hint
-		if text == "" {
-			text = defaultHint(c)
-		}
+		text := clientNextAction(c, st)
 		alias := clientAttentionAlias(c, st, defaultClient, refs)
 		// A hold of the failure policy (the client tool reported a rejected
 		// login or a broken setup) names its own action; the generic "frozen"
@@ -753,6 +754,13 @@ func runtimeAttentionAlias(alert events.ConfigFinding, target string, tunnelClie
 	// the keyword branches below would each read as their own problem.
 	if runtimeAlertIsEgressFailing(alert) {
 		return attentionAlias(attentionAliasRuntimeEgressFailing)
+	}
+	// Field-first: "egress" in the Field would match the audit's branch below.
+	switch strings.ToLower(strings.TrimSpace(alert.Field)) {
+	case "egress.ipv6_leak":
+		return attentionAlias(attentionAliasRuntimeIPv6Leak)
+	case "egress.geo_mismatch":
+		return attentionAlias(attentionAliasRuntimeGeoMismatch)
 	}
 	// tunnel-health: its copy says "tunnel", "DNS" and "Up" — the keyword
 	// branches sent this to "DNS path fails after Pilot". The action is the

@@ -74,26 +74,39 @@ func (t dashboardTab) prev() dashboardTab {
 
 func (m model) renderTabBar(width int) string {
 	tabs := []struct {
-		tab   dashboardTab
-		label string
+		tab     dashboardTab
+		label   string
+		compact string
 	}{
-		{tabDashboard, "1 Dashboard"},
-		{tabRouting, "2 Diagnose"},
-		{tabConflicts, "3 Edit routes"},
-		{tabControl, "4 Control"},
-		{tabConnections, "5 Connections"},
-		{tabLenses, "6 Lenses"},
-		{tabSysProxy, "7 System proxy"},
+		{tabDashboard, "1 Dashboard", "1 Dash"},
+		{tabRouting, "2 Diagnose", "2 Trace"},
+		{tabConflicts, "3 Edit routes", "3 Routes"},
+		{tabControl, "4 Control", "4 Control"},
+		{tabConnections, "5 Connections", "5 Conns"},
+		{tabLenses, "6 Lenses", "6 Lenses"},
+		{tabSysProxy, "7 System proxy", "7 Proxy"},
+	}
+
+	// The labels are ASCII. Count the separators and the two padding cells
+	// per tab before choosing a label set, so the last tab stays discoverable.
+	fullWidth, compactWidth := len(tabs)-1, len(tabs)-1
+	for _, item := range tabs {
+		fullWidth += len(item.label) + 2
+		compactWidth += len(item.compact) + 2
+	}
+	useCompact := width < fullWidth || (m.activeTab != tabDashboard && width < 116)
+	padding := 1
+	if useCompact && width < compactWidth {
+		padding = 0
 	}
 
 	parts := make([]string, 0, len(tabs))
-	shortLabels := []string{"1 Dash", "2 Trace", "3 Routes", "4 Control", "5 Conns", "6 Lenses", "7 Proxy"}
-	for i, item := range tabs {
-		if m.activeTab != tabDashboard && width < 116 {
-			item.label = shortLabels[i]
+	for _, item := range tabs {
+		if useCompact {
+			item.label = item.compact
 		}
 		style := lipgloss.NewStyle().
-			Padding(0, 1).
+			Padding(0, padding).
 			Background(lipgloss.Color("#0F1720")).
 			Foreground(colDim)
 		if item.tab == m.activeTab {

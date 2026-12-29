@@ -14,7 +14,8 @@
 //
 // Seen in practice: a browser, several desktop applications and one svchost
 // were all talking to the underlay port directly while the pilot believed it
-// owned the machine's egress. Those applications had cached the address from a period when the underlay published it as the system proxy;
+// owned the machine's egress. Those applications had cached the address from a
+// period when the underlay published it as the system proxy;
 // turning that setting off does not evict a client that already holds it.
 //
 // Three invariants, each with its own finding lifecycle:
@@ -47,7 +48,9 @@ import (
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/discover"
 	"singbox-watchdog/internal/events"
+	"singbox-watchdog/internal/i18n"
 	"singbox-watchdog/internal/notify"
+	"singbox-watchdog/internal/proxyguard"
 	"singbox-watchdog/internal/winnet"
 	"singbox-watchdog/internal/winproc"
 )
@@ -181,7 +184,7 @@ type Report struct {
 	Intruders []Intruder
 	Seats     []SeatState
 	SysProxy  SysProxyState
-	// Sampled is false when the TCP table could not be read: an empty Report
+	// Sampled is false when the TCP or process table was unreadable. An empty Report
 	// then means "we do not know", never "nothing is leaking".
 	Sampled bool
 	// PilotRunning reports whether a sing-box process exists at all. An empty
@@ -526,9 +529,14 @@ func (g *Guard) inspect(doors []Door, seats []Seat) Report {
 		rep.SysProxy = g.readSysProxy(seats)
 		return rep
 	}
-	rep.Sampled = true
-
 	names, pilotPIDs, pilotRunning := g.processNames(rows)
+	if names == nil {
+		// Without process identities even the pilot's upstream looks
+		// like an intruder. Keep the previous findings until the next sweep.
+		rep.SysProxy = g.readSysProxy(seats)
+		return rep
+	}
+	rep.Sampled = true
 	rep.PilotRunning = pilotRunning
 
 	// Who listens where. The holder of a door is the underlay itself; its own
@@ -644,7 +652,7 @@ func (g *Guard) seatStates(seats []Seat, listeners map[int]uint32, names map[uin
 func (g *Guard) processNames(rows []winnet.TCPRow) (names map[uint32]string, pilot map[uint32]bool, running bool) {
 	names, pilot = map[uint32]string{}, map[uint32]bool{}
 	if g.procs == nil {
-		return names, pilot, false
+		return nil, nil, false
 	}
 	want := make(map[uint32]bool, len(rows))
 	for _, r := range rows {
@@ -654,7 +662,7 @@ func (g *Guard) processNames(rows []winnet.TCPRow) (names map[uint32]string, pil
 	}
 	snap, err := g.procs()
 	if err != nil {
-		return names, pilot, false
+		return nil, nil, false
 	}
 	for _, p := range snap {
 		if want[p.PID] {
@@ -730,20 +738,31 @@ func (g *Guard) readSysProxy(seats []Seat) SysProxyState {
 	if !st.Enabled || st.Server == "" {
 		return st
 	}
-	port := proxyPort(st.Server)
-	for _, s := range seats {
-		if s.Port == port {
-			st.AtPilot = true
-			break
+	for _, entry := range strings.FieldsFunc(st.Server, func(r rune) bool { return r == ';' || r == ',' }) {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
 		}
+		port := proxyPort(entry)
+		matched := false
+		for _, s := range seats {
+			if s.Port == port && proxyguard.IsLoopbackProxy(entry) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			st.AtPilot = false
+			return st
+		}
+		st.AtPilot = true
 	}
 	return st
 }
 
 // proxyPort extracts the port from a WinINET proxy value. Handles the bare
 // "host:port" form and the scheme-qualified "http=host:port;https=host:port"
-// form, taking the first entry — mixed-destination settings are already
-// pathological and the finding says "points away from the pilot" either way.
+// form, taking the first entry. readSysProxy checks each entry separately.
 func proxyPort(server string) int {
 	s := server
 	if i := strings.IndexAny(s, ";,"); i >= 0 {
@@ -835,7 +854,7 @@ func (g *Guard) sweep(doors []Door, seats []Seat) {
 		}
 	}
 
-	if f := g.sysProxyFinding(rep.SysProxy); f != nil {
+	if f := sysProxyFinding(rep.SysProxy); f != nil {
 		live[SysProxyField] = true
 		if g.shouldEmit(SysProxyField, f.Level, now) {
 			g.emit(SysProxyField, "", f.Level, f.Message, f.Suggestion)
@@ -971,16 +990,17 @@ func (g *Guard) evict(in Intruder, sp SysProxyState, field string, now time.Time
 
 // sysProxyFinding returns the finding for a system proxy that teaches clients
 // to bypass the pilot, or nil when the setting is harmless.
-func (g *Guard) sysProxyFinding(st SysProxyState) *events.ConfigFinding {
+func sysProxyFinding(st SysProxyState) *events.ConfigFinding {
 	if !st.Known || !st.Enabled || st.Server == "" || st.AtPilot {
 		return nil
 	}
 	return &events.ConfigFinding{
 		Level: events.SevWarn,
 		Field: SysProxyField,
-		Message: fmt.Sprintf("system proxy is on and points at %s, which is not one of the pilot's inbound ports — "+
-			"every application that reads it will bypass pilot routing", st.Server),
-		Suggestion: "turn the system proxy off (the TUN already captures traffic), or point it at a pilot inbound port",
+		Message: fmt.Sprintf(i18n.Text("Системный прокси включён. В настройках %s есть адрес вне пилота.",
+			"The system proxy is enabled. The settings %s include an address outside the pilot."), st.Server),
+		Suggestion: i18n.Text("Отключите системный прокси или укажите локальный порт пилота для каждого протокола.",
+			"Turn off the system proxy or use a local pilot inbound port for each protocol."),
 	}
 }
 
@@ -1260,14 +1280,8 @@ func Findings(rep Report, singboxName string) []events.ConfigFinding {
 			Suggestion: seatSuggestion(st),
 		})
 	}
-	if rep.SysProxy.Known && rep.SysProxy.Enabled && rep.SysProxy.Server != "" && !rep.SysProxy.AtPilot {
-		out = append(out, events.ConfigFinding{
-			Level: events.SevWarn,
-			Field: SysProxyField,
-			Message: fmt.Sprintf("system proxy is on and points at %s, which is not one of the pilot's inbound ports — "+
-				"every application that reads it will bypass pilot routing", rep.SysProxy.Server),
-			Suggestion: "turn the system proxy off (the TUN already captures traffic), or point it at a pilot inbound port",
-		})
+	if f := sysProxyFinding(rep.SysProxy); f != nil {
+		out = append(out, *f)
 	}
 	return out
 }

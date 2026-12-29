@@ -37,7 +37,7 @@ func TestWizardCancelLeavesWorkingConfigUntouched(t *testing.T) {
 	edited.DefaultProfile = "mutated"
 	edited.Clients["mutated"] = config.ClientSpec{Type: config.TypeProxy, Kind: "karing", Port: 1}
 
-	m = m.handleWizardDone(wizard.DoneMsg{Saved: false})
+	m, _ = m.handleWizardDone(wizard.DoneMsg{Saved: false})
 	if m.wizard != nil {
 		t.Fatal("wizard handle must be cleared")
 	}
@@ -55,7 +55,7 @@ func TestWizardSaveAdoptsEditedConfig(t *testing.T) {
 	edited.Clients["added"] = config.ClientSpec{Type: config.TypeProxy, Kind: "karing", Port: 1}
 	edited.Profiles["corp"] = append(edited.Profiles["corp"], "added")
 
-	m = m.handleWizardDone(wizard.DoneMsg{Saved: true})
+	m, _ = m.handleWizardDone(wizard.DoneMsg{Saved: true})
 	if m.cfg != edited {
 		t.Fatal("saved wizard config must become the working copy")
 	}

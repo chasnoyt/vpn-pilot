@@ -215,6 +215,18 @@ func TestBridge_FallbackWhenUpstreamDown(t *testing.T) {
 	}
 }
 
+func TestFallbackRejectsInvalidDestinationPorts(t *testing.T) {
+	addr, stop := mockSOCKS5Echo(t)
+	defer stop()
+	b := bridge{opts: Options{Fallback: addr}}
+	for _, target := range []string{"app.example:65537", "app.example:-1", "app.example:0"} {
+		if conn, err := b.dialFallback(t.Context(), target); err == nil {
+			conn.Close()
+			t.Errorf("SOCKS fallback accepted %s", target)
+		}
+	}
+}
+
 func TestBridge_RejectsNonConnect(t *testing.T) {
 	bridgeAddr := startBridge(t, Options{Upstream: "127.0.0.1:1", HoldTimeout: time.Second})
 	c, err := net.DialTimeout("tcp", bridgeAddr, 2*time.Second)

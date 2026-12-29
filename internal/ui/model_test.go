@@ -771,9 +771,6 @@ func setUIBuildInfoForTest(number, stamp string) func() {
 
 func TestStartupLoader_ShownUntilSingBoxRunning(t *testing.T) {
 	m := newModelWithClients(10, "office", rowsFixture(), make(chan events.Command, 4))
-	if got := chooseLoaderVariant(m.startupPhase); got != loaderVariantPlaneEngines {
-		t.Fatalf("production loader variant = %v, want plane engine loader", got)
-	}
 	out := m.renderString()
 	if !strings.Contains(out, "Starting sing-box, please wait...") {
 		t.Fatalf("initial render should show startup loader, got:\n%s", out)
@@ -794,23 +791,6 @@ func TestStartupLoader_ShownUntilSingBoxRunning(t *testing.T) {
 	}
 	if strings.Contains(m.renderString(), "Starting sing-box, please wait...") {
 		t.Fatal("dashboard should replace startup loader after sing-box Running")
-	}
-}
-
-func TestPlaneLoaderVariants_RenderArt(t *testing.T) {
-	static := renderLoaderCard(96, loaderVariantPlane, loaderPhaseStartup, "*", "office")
-	if !strings.Contains(static, "----o--(_)--o----") || !strings.Contains(static, "VPN PILOT") {
-		t.Fatalf("static plane art missing:\n%s", static)
-	}
-
-	wide := renderLoaderCard(96, loaderVariantPlaneWide, loaderPhaseStartup, "*", "office")
-	if !strings.Contains(wide, "x-==x=~~x~~~~(_/~/-\\~\\_)~~~~x~~=x==-x") || !strings.Contains(wide, "VPN  PILOT") {
-		t.Fatalf("wide plane art missing:\n%s", wide)
-	}
-
-	engine := renderLoaderCard(96, loaderVariantPlaneEngines, loaderPhaseStartup, "*", "office")
-	if !strings.Contains(engine, "----*--(_)--*----") || strings.Contains(engine, "----o--(_)--o----") {
-		t.Fatalf("engine-loader plane art should replace engine o glyphs with spinner frames:\n%s", engine)
 	}
 }
 

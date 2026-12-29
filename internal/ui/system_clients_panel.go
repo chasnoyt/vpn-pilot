@@ -236,6 +236,33 @@ func maxInt(a, b int) int {
 	return b
 }
 
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func clampIndex(idx, length int) int {
+	if length <= 0 {
+		return 0
+	}
+	if idx < 0 {
+		return 0
+	}
+	if idx >= length {
+		return length - 1
+	}
+	return idx
+}
+
+func firstLine(s string) string {
+	if before, _, ok := strings.Cut(s, "\n"); ok {
+		return before
+	}
+	return s
+}
+
 func truncateTail(s string, width int) string {
 	if width <= 0 {
 		return ""

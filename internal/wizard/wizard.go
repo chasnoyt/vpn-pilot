@@ -17,6 +17,7 @@ import (
 
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/discover"
+	"singbox-watchdog/internal/i18n"
 )
 
 // DoneMsg is emitted when the wizard exits. The host model switches on the
@@ -231,14 +232,19 @@ func (welcomeStep) View(m *Model) string {
 	lines := []string{
 		title,
 		"",
-		"Мастер тонкой настройки профиля: sing-box mode, клиенты, профили, exact",
-		"routing, supervisor и финальный review перед записью config.yaml.",
+		i18n.Text("Мастер тонкой настройки профиля: sing-box mode, клиенты, профили, exact",
+			"Configure the sing-box mode, clients, profiles, routing rules,"),
+		i18n.Text("routing, supervisor и финальный review перед записью config.yaml.",
+			"and supervisor. Review your changes before saving config.yaml."),
 		"",
-		"Текущий routing session продолжает работать в фоне. Изменения применяются",
-		"после restart supervisor на финальном экране или вручную позже.",
+		i18n.Text("Текущий routing session продолжает работать в фоне. Изменения применяются",
+			"The current routing session keeps running in the background. To apply changes,"),
+		i18n.Text("после restart supervisor на финальном экране или вручную позже.",
+			"restart the supervisor from the final screen or restart it manually later."),
 		"",
 		fmt.Sprintf("Target file:  %s", m.savePath),
-		"Перед сохранением рядом создается backup: <this file>.bak.<timestamp>.",
+		i18n.Text("Перед сохранением рядом создается backup: <this file>.bak.<timestamp>.",
+			"Before saving, the wizard backs up the file as <file>.bak.<timestamp>."),
 		"",
 		"[enter]   continue",
 		"[esc]     back to dashboard",
@@ -250,19 +256,22 @@ func welcomeFirstRunView(m *Model) string {
 	lines := []string{
 		titleStyle.Render(" First Launch Init "),
 		"",
-		"config.yaml не найден. Мастер создаст базовый auto-mode policy file.",
+		i18n.Text("config.yaml не найден. Мастер создаст базовый auto-mode policy file.",
+			"config.yaml is missing. The wizard will create a basic policy file in auto mode."),
 		fmt.Sprintf("Target file:  %s", m.savePath),
 		"",
-		"sing-box будет владельцем TUN/DNS/routes. VPN clients добавляются как underlay:",
-		"tunnel по adapter name, proxy по local port.",
+		i18n.Text("sing-box будет владельцем TUN/DNS/routes. VPN clients добавляются как underlay:",
+			"sing-box manages TUN, DNS, and routes. To use a VPN client as an underlay,"),
+		i18n.Text("tunnel по adapter name, proxy по local port.", "specify the adapter name for a tunnel or the local port for a proxy."),
 		"",
-		"Перед продолжением запустите нужные VPN clients и нажмите [r],",
-		"чтобы обновить adapters, ports и installed binaries.",
+		i18n.Text("Перед продолжением запустите нужные VPN clients и нажмите [r],",
+			"Start the VPN clients you want to use, then press [r]"),
+		i18n.Text("чтобы обновить adapters, ports и installed binaries.", "to scan for adapters, ports, and installed executables."),
 		"",
 	}
 
 	if len(m.discovered.Clients) > 0 || m.discovered.SingBoxPath != "" {
-		lines = append(lines, "Найдено автоматически:")
+		lines = append(lines, i18n.Text("Найдено автоматически:", "Detected automatically:"))
 		if m.discovered.SingBoxPath != "" {
 			lines = append(lines, fmt.Sprintf("  ✓ sing-box        %s", m.discovered.SingBoxPath))
 		}
@@ -283,7 +292,8 @@ func welcomeFirstRunView(m *Model) string {
 			}
 		}
 	} else {
-		lines = append(lines, dimStyle.Render("VPN clients пока не найдены — запустите их и нажмите [r] для повторного поиска."))
+		lines = append(lines, dimStyle.Render(i18n.Text("VPN clients пока не найдены — запустите их и нажмите [r] для повторного поиска.",
+			"No VPN clients detected. Start them and press [r] to scan again.")))
 	}
 
 	lines = append(lines,

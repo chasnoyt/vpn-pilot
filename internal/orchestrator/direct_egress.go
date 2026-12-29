@@ -20,7 +20,7 @@ import (
 // state. Emits events.DirectEgressChecked on every tick (alive or dead) and
 // logs only on alive<->dead transitions so a permanently-dead direct path on a
 // tunnel profile does not spam the log every interval.
-func (o *Orchestrator) startDirectEgressLoop(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startDirectEgressLoop(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || !o.cfg().Egress.Direct.Enabled {
 		return nil
 	}
@@ -30,7 +30,7 @@ func (o *Orchestrator) startDirectEgressLoop(ctx context.Context, profile string
 	if interval <= 0 {
 		interval = 5 * time.Minute
 	}
-	updates := make(chan string, 1)
+	updates := newProfileUpdates()
 	go func() {
 		active := profile
 		state := &directEgressState{}

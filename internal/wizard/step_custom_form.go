@@ -160,7 +160,7 @@ func (s *customClientStep) ensurePrimed(m *Model) {
 		connectArgsVal = strings.Join(ex.ConnectArgs, ",")
 		disconnectArgsVal = strings.Join(ex.DisconnectArgs, ",")
 		profileVal = ex.Profile
-		hintVal = ex.Hint
+		hintVal = config.DisplayClientHint(ex.Hint)
 		if ex.WaitForUp > 0 {
 			waitVal = ex.WaitForUp.String()
 		}

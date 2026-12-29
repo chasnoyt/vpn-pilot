@@ -469,22 +469,29 @@ func isLoopbackProxy(s string) bool {
 	if s == "" {
 		return false
 	}
+	if strings.ContainsAny(s, "=;") {
+		// ProxyServer is replaced as a whole. A single external entry
+		// makes the whole setting user-managed.
+		found := false
+		for _, part := range strings.Split(s, ";") {
+			if strings.TrimSpace(part) == "" {
+				continue
+			}
+			if eq := strings.IndexByte(part, '='); eq >= 0 {
+				part = part[eq+1:]
+			}
+			if !isLoopbackProxy(part) {
+				return false
+			}
+			found = true
+		}
+		return found
+	}
 	if i := strings.Index(s, "://"); i >= 0 {
 		s = s[i+3:]
 		if slash := strings.IndexByte(s, '/'); slash >= 0 {
 			s = s[:slash]
 		}
-	}
-	if strings.ContainsAny(s, "=;") {
-		for _, part := range strings.Split(s, ";") {
-			if eq := strings.IndexByte(part, '='); eq >= 0 {
-				part = part[eq+1:]
-			}
-			if isLoopbackProxy(part) {
-				return true
-			}
-		}
-		return false
 	}
 	host, _, err := net.SplitHostPort(s)
 	if err != nil {

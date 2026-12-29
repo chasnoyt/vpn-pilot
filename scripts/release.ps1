@@ -185,7 +185,7 @@ try {
 
     $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:GOFLAGS = '-mod=readonly'
     $bi = 'singbox-watchdog/internal/buildinfo'
-    $ldflags = "-s -w -X $bi.Version=$version -X $bi.BuildNumber=$buildNumber -X $bi.BuildTime=$commitTime -X $bi.Number=$buildNumber -X $bi.Time=$commitTime"
+    $ldflags = "-s -w -X $bi.Version=$version -X $bi.BuildNumber=$buildNumber -X $bi.BuildTime=$commitTime -X $bi.Number=$buildNumber -X $bi.Time=$commitTime -X singbox-watchdog/internal/i18n.defaultLanguage=en"
     Push-Location $src
     try {
         go build -trimpath -buildvcs=true -ldflags $ldflags -o (Join-Path $stage 'bin\watchdog.exe') ./cmd/watchdog

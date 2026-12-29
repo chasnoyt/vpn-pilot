@@ -498,3 +498,7 @@ func splitTunnelGroupCount(items []splitTunnelItem) int {
 	}
 	return n
 }
+
+func fieldLine(name, value string, labelWidth int) string {
+	return dimStyle.Render(padRight(name, labelWidth)) + value
+}

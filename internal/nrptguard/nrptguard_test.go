@@ -215,6 +215,23 @@ func TestParseNrptList_ThreeFieldRowsCarryTheRuleName(t *testing.T) {
 // TestAcquire_NoneExist_AddsAll exercises the (a) case from the task:
 // fresh-install NRPT, two desired rules → two Add-DnsClientNrptRule
 // calls, one per desired rule.
+func TestAcquire_FailedWriteIsNotReportedAsNoOp(t *testing.T) {
+	for _, row := range []string{"", "rule|.corp.example|192.0.2.1", ".corp.example|192.0.2.1"} {
+		g, logs, _ := newTestGuard(t, func(cmd string) (string, error) {
+			if strings.HasPrefix(cmd, "Get-") {
+				return row, nil
+			}
+			return "", errors.New("write failed")
+		})
+		g.Acquire(t.Context(), []config.NRPTRule{{Namespace: ".corp.example", NameServers: []string{"192.0.2.2"}}})
+		for _, line := range logs.snapshot() {
+			if strings.Contains(line, "already present") {
+				t.Errorf("unresolved rule reported as present: %s", line)
+			}
+		}
+	}
+}
+
 func TestAcquire_NoneExist_AddsAll(t *testing.T) {
 	want := []config.NRPTRule{
 		{Namespace: ".corp-y.example", NameServers: []string{"192.0.2.53", "192.0.2.52"}},

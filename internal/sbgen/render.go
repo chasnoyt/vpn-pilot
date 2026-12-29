@@ -111,12 +111,7 @@ func Write(cfg *config.Config, profile string, vpnProfiles []vpnconfig.Profile, 
 		return fmt.Errorf("write tmp: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		// Windows can fail rename when target exists; fall back to remove+rename.
-		if rerr := os.Remove(path); rerr == nil {
-			if err2 := os.Rename(tmp, path); err2 == nil {
-				return ensureFailClosedRuleSetFile(cfg)
-			}
-		}
+		_ = os.Remove(tmp)
 		return fmt.Errorf("rename: %w", err)
 	}
 	return ensureFailClosedRuleSetFile(cfg)

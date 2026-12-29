@@ -24,7 +24,7 @@ func runtimeHints() []runtimeHint {
 		{"dns.owner", "DNS owned by a competing VPN-like interface",
 			"turn off that client's TUN/DNS; keep its system proxy on", "v"},
 		{"egress.ipv6_leak", "public IPv6 reachable while sing-box has no v6",
-			"disable IPv6 on the adapter or set singbox.tun_inet6_address", ""},
+			"disable IPv6 on the adapter, or give the TUN an IPv6 address and routes", ""},
 		{"egress.geo_mismatch", "exit geo differs from the profile's expected",
 			"the profile's underlay may be down — check client + routing", "d"},
 		{"clients.", "a proxy client still has its own TUN active",

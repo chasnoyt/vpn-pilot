@@ -83,10 +83,10 @@ func (p Patterns) classify(label string) promptKind {
 		return promptYesNo
 	case p.User.MatchString(l):
 		return promptUser
-	case p.New.MatchString(l):
-		return promptNew
 	case p.Verify.MatchString(l) && p.Password.MatchString(l):
 		return promptVerify
+	case p.New.MatchString(l):
+		return promptNew
 	case p.Second.MatchString(l):
 		return promptSecond
 	case p.Password.MatchString(l):

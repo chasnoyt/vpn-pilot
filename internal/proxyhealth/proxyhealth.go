@@ -730,13 +730,13 @@ func (g *Guard) dropTrack(client string) {
 
 func pruneRejects(in []time.Time, now time.Time) []time.Time {
 	cut := now.Add(-rejectWindow)
-	out := in[:0]
-	for _, t := range in {
-		if t.After(cut) {
-			out = append(out, t)
-		}
+	// Appended in time order, so only the expired head has to be looked at: under
+	// a burst this runs for every line over a window of tens of thousands.
+	i := 0
+	for i < len(in) && !in[i].After(cut) {
+		i++
 	}
-	return out
+	return in[i:]
 }
 
 // dropFlaps forgets a client's flap history (the process was replaced, so the

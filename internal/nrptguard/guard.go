@@ -244,7 +244,7 @@ func (g *Guard) Acquire(ctx context.Context, rules []config.NRPTRule) {
 		return
 	}
 	byNS := indexByNamespace(existing)
-	changed := 0
+	unchanged := 0
 	for _, want := range rules {
 		matches := byNS[namespaceKey(want.Namespace)]
 		if len(matches) == 0 {
@@ -252,7 +252,6 @@ func (g *Guard) Acquire(ctx context.Context, rules []config.NRPTRule) {
 				g.log(LevelWarn, fmt.Sprintf("%s: Add-DnsClientNrptRule namespace=%q servers=%v failed: %v", logPrefix, want.Namespace, want.NameServers, err))
 				continue
 			}
-			changed++
 			g.log(LevelInfo, fmt.Sprintf("%s: added NRPT rule namespace=%q → %s", logPrefix, want.Namespace, strings.Join(want.NameServers, ",")))
 			continue
 		}
@@ -261,6 +260,7 @@ func (g *Guard) Acquire(ctx context.Context, rules []config.NRPTRule) {
 		}
 		cur := matches[0]
 		if sameServers(cur.NameServers, want.NameServers) {
+			unchanged++
 			continue
 		}
 		if cur.Name == "" {
@@ -271,10 +271,9 @@ func (g *Guard) Acquire(ctx context.Context, rules []config.NRPTRule) {
 			g.log(LevelWarn, fmt.Sprintf("%s: Set-DnsClientNrptRule namespace=%q servers=%v failed: %v", logPrefix, want.Namespace, want.NameServers, err))
 			continue
 		}
-		changed++
 		g.log(LevelInfo, fmt.Sprintf("%s: updated NRPT rule namespace=%q: %s → %s", logPrefix, want.Namespace, strings.Join(cur.NameServers, ","), strings.Join(want.NameServers, ",")))
 	}
-	if changed == 0 {
+	if unchanged == len(rules) {
 		g.log(LevelInfo, fmt.Sprintf("%s: all %d NRPT rule(s) already present — no-op", logPrefix, len(rules)))
 	}
 }

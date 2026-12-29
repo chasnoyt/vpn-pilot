@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"singbox-watchdog/internal/consolehost"
-	"singbox-watchdog/internal/sysexe"
+	"singbox-watchdog/internal/winproc"
 )
 
 const (
@@ -89,6 +89,10 @@ func loadTUIHostEnv() (tuiHostEnv, error) {
 }
 
 func decideTUIHost(originalArgs []string, env tuiHostEnv) (tuiHostDecision, error) {
+	_, runArgs, err := splitLanguageFlag(originalArgs)
+	if err != nil {
+		return tuiHostDecision{}, err
+	}
 	mode := strings.ToLower(strings.TrimSpace(env.Mode))
 	if mode == "" {
 		mode = "auto"
@@ -101,7 +105,7 @@ func decideTUIHost(originalArgs []string, env tuiHostEnv) (tuiHostDecision, erro
 	if mode == "current" {
 		return tuiHostDecision{Reason: "current host requested"}, nil
 	}
-	if asciiTUIFlagRequested(originalArgs) {
+	if asciiTUIFlagRequested(runArgs) {
 		return tuiHostDecision{Reason: "ASCII TUI requested"}, nil
 	}
 	if env.Relaunched {
@@ -112,7 +116,7 @@ func decideTUIHost(originalArgs []string, env tuiHostEnv) (tuiHostDecision, erro
 	if consolehost.InWindowsTerminal(env.WTSession, env.Console) {
 		return tuiHostDecision{Reason: "already in Windows Terminal"}, nil
 	}
-	if !isInteractiveRunArgs(originalArgs) {
+	if !isInteractiveRunArgs(runArgs) {
 		return tuiHostDecision{Reason: "not an interactive TUI run"}, nil
 	}
 	if env.WTPath == "" {
@@ -190,11 +194,18 @@ func buildWTArgs(exePath, cwd string, originalArgs []string, wtRunning bool) []s
 }
 
 func windowsTerminalRunning() bool {
-	out, err := exec.Command(sysexe.Path("tasklist"), "/FI", "IMAGENAME eq WindowsTerminal.exe", "/NH").Output()
+	// In-process, not tasklist: this runs before the TUI is up, and a child a
+	// stalled host never finishes would leave the pilot not starting.
+	procs, err := winproc.SnapshotNames()
 	if err != nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(string(out)), "windowsterminal.exe")
+	for _, p := range procs {
+		if p.Name == "windowsterminal" {
+			return true
+		}
+	}
+	return false
 }
 
 func startWTLauncher(wtPath string, args []string) error {

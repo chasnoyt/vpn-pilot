@@ -63,6 +63,20 @@ func TestReadUnmatchedPreservesFileOrder(t *testing.T) {
 	}
 }
 
+func TestAppendAfterTornTail(t *testing.T) {
+	j, path := tempJournal(t)
+	if err := os.WriteFile(path, []byte(`{"schema":1,"op":"adapter_dis`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Append(OpAdapterDisable, "adapter", nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadUnmatched(path)
+	if err != nil || len(got) != 1 || got[0].Key != "adapter" {
+		t.Fatalf("record after torn tail lost: %v, err=%v", got, err)
+	}
+}
+
 func TestReadUnmatchedToleratesTornTail(t *testing.T) {
 	j, path := tempJournal(t)
 	if err := j.Append(OpAdapterDisable, "stuck-adapter", nil); err != nil {

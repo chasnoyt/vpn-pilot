@@ -88,11 +88,26 @@ func (j *Journal) Append(op, key string, data map[string]string) error {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o644)
 	if err != nil {
 		return fmt.Errorf("journal open: %w", err)
 	}
 	defer f.Close()
+	// An interrupted write may have left a partial line. Separate it
+	// from this record so the reader can skip just the damaged line.
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("journal stat: %w", err)
+	}
+	if info.Size() > 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+			return fmt.Errorf("journal tail: %w", err)
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("journal write: %w", err)
 	}

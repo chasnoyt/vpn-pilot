@@ -11,8 +11,8 @@ import (
 )
 
 // RunProductionProbe renders the real production model/spinner without
-// starting sing-box, reading config, or launching discovery. It is intentionally
-// hidden behind cmd/ui-preview for terminal diagnostics.
+// starting sing-box, reading config, or launching discovery. Run it with
+// cmd/terminal-probe.
 func RunProductionProbe() error {
 	diag := PrepareTerminalForTUI()
 	p := tea.NewProgram(newProductionProbeModel(diag))

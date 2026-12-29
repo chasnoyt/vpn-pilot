@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"singbox-watchdog/internal/ciscologin"
 	"singbox-watchdog/internal/config"
+	"singbox-watchdog/internal/i18n"
 )
 
 // usage is printed on -h / --help / unknown subcommand. Kept minimal because
@@ -25,6 +27,10 @@ usage:
   watchdog version                                        # version, commit, Go toolchain, pinned sing-box
   watchdog cisco-login <command> [flags]                  # Cisco Secure Client login for a run_by=cli client (docs/cisco-login.md)
   watchdog -h | --help
+
+language:
+  watchdog --lang <en|ru> [command] [flags]
+  VPN_PILOT_LANG sets the default for this environment.
 `
 
 func main() {
@@ -37,11 +43,21 @@ func main() {
 		}
 	}()
 
-	args := os.Args[1:]
+	language, args, err := splitLanguageFlag(os.Args[1:])
+	if err == nil {
+		err = i18n.Configure(language)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	sub, rest := splitSubcommand(args)
 	switch sub {
 	case "", "run":
-		relaunched, err := maybeRelaunchInteractiveTUI(args)
+		// Pass the resolved language through Windows Terminal even when the
+		// preference came from the environment of an already-running tab.
+		relaunchArgs := append([]string{"--lang=" + i18n.Language()}, args...)
+		relaunched, err := maybeRelaunchInteractiveTUI(relaunchArgs)
 		if err != nil {
 			reportFatal(err)
 			os.Exit(1)
@@ -122,7 +138,7 @@ func appendCrashLog(msg string) {
 
 // reportFatal prints a fatal error to stderr and writes it to the crash log.
 // When the error chain contains a *config.Error, the user-friendly multi-line
-// "Что/Почему/Как исправить" form is used so first-time users can act on the
+// "What/Why/How to fix" form is used so first-time users can act on the
 // message without grepping logs.
 func reportFatal(err error) {
 	if ce := config.AsError(err); ce != nil {
@@ -134,6 +150,28 @@ func reportFatal(err error) {
 	}
 	fmt.Fprintln(os.Stderr, "fatal:", err)
 	appendCrashLog("fatal: " + err.Error())
+}
+
+// splitLanguageFlag accepts a global option before the command and its flags.
+func splitLanguageFlag(args []string) (value string, rest []string, err error) {
+	if len(args) == 0 {
+		return "", args, nil
+	}
+	switch {
+	case args[0] == "--lang" || args[0] == "-lang":
+		if len(args) == 1 || strings.HasPrefix(args[1], "-") || strings.TrimSpace(args[1]) == "" {
+			return "", nil, errors.New("--lang requires en or ru")
+		}
+		return args[1], args[2:], nil
+	case strings.HasPrefix(args[0], "--lang=") || strings.HasPrefix(args[0], "-lang="):
+		_, value, _ := strings.Cut(args[0], "=")
+		if strings.TrimSpace(value) == "" {
+			return "", nil, errors.New("--lang requires en or ru")
+		}
+		return value, args[1:], nil
+	default:
+		return "", args, nil
+	}
 }
 
 // splitSubcommand separates a leading non-flag token (the subcommand) from the

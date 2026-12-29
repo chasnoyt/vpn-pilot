@@ -21,6 +21,7 @@ func (m *model) resetFlow() {
 	m.flowFocus = 0
 	m.flowDepth = 0
 	m.dashboardDetail = false
+	m.clientActionExpanded = false
 	m.bodyScroll = 0
 	m.attentionActive = false
 	m.blockFocus = 0
@@ -57,6 +58,7 @@ func (m *model) backFlow() {
 	}
 	if m.activeTab == tabDashboard && m.dashboardDetail {
 		m.dashboardDetail = false
+		m.clientActionExpanded = false
 		m.bodyScroll = 0
 		return
 	}
@@ -82,9 +84,12 @@ func (m *model) moveFlowFocus(delta int) {
 
 // toggleExpandFocused expands/collapses the focused disclosure row. Bound to
 // Space ("раскрытие списка" everywhere); Enter stays reserved for open/drill.
-// The Lenses tree is currently the only disclosure surface.
 func (m *model) toggleExpandFocused() {
 	if m.popup != nil {
+		return
+	}
+	if m.activeTab == tabDashboard && m.dashboardDetail {
+		m.toggleClientInspectorAction()
 		return
 	}
 	if m.activeTab == tabLenses && m.blockFocus == lensBlkTree {
@@ -122,6 +127,7 @@ func (m *model) moveActiveRow(delta int) {
 	}
 	if n := m.stackItemCount(); n > 0 {
 		m.focusIdx = (m.focusIdx + delta + n) % n
+		m.clientActionExpanded = false
 	}
 }
 
@@ -136,6 +142,7 @@ func (m *model) toggleAttentionFocus() {
 	}
 	if m.dashboardDetail {
 		m.dashboardDetail = false
+		m.clientActionExpanded = false
 		m.bodyScroll = 0
 	}
 	m.attentionActive = !m.attentionActive

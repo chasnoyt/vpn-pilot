@@ -482,7 +482,7 @@ func analyzeDefaultRouteOwner(cfg *config.Config, snap Snapshot, best Route) []F
 			// never installs IPv6 routes, so "restart to re-install" is a dead
 			// end. State the practical consequence (traffic bypasses Pilot
 			// policy) and the actions that actually change it.
-			if family == "IPv6" && !tunConfiguresIPv6(cfg) {
+			if family == "IPv6" && !cfg.TUNCarriesIPv6() {
 				return []Finding{{
 					Level:      LevelWarn,
 					Field:      "routes.default",
@@ -816,25 +816,6 @@ func defaultRouteFamily(prefix string) string {
 		return "IPv6"
 	}
 	return "IPv4"
-}
-
-// tunConfiguresIPv6 reports whether the user wired IPv6 into sing-box's TUN
-// (an inet6_address on a tun extra_inbound override). Best-effort twin of
-// ui.expectIPv6InTun: the auto generator does not emit IPv6 by default, so
-// absent an override the Pilot TUN is IPv4-only and an IPv6 default owned by
-// another client is a policy bypass, not a missing-route condition.
-func tunConfiguresIPv6(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	for _, in := range cfg.SingBox.Overrides.ExtraInbounds {
-		if t, _ := in["type"].(string); t == "tun" {
-			if v, ok := in["inet6_address"]; ok && v != nil && fmt.Sprint(v) != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func looksLikeSingBox(name string, cfg *config.Config) bool {

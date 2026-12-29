@@ -8,14 +8,17 @@ import (
 	"singbox-watchdog/internal/discover"
 )
 
-// Table 2 column widths (fixed from each column's value domain) and the static
-// AFFECTS map (proxy layer -> the app class that reads it; see ui-attention /
-// the sysproxy design notes — these are typical consumers, not a guarantee).
+// Table 2 column widths and typical consumers of each proxy layer.
 const (
 	osAffectsW  = 18 // "CLI · curl·py·go"
 	osStateW    = 8  // "direct"
 	osTargetW   = 23 // host:port, capped (loopback shown as :port)
 	osRelationW = 24 // "✓ → Pilot (<name>)"
+
+	osCompactRelationW = 22 // fits "✗ bypass — not Pilot" and a separator
+	osMinTargetW       = 11 // fits a loopback port and leaves room for a separator
+	osEnvLayer         = "ENV HTTP(S)_PROXY"
+	osLayerW           = len(osEnvLayer) // longest VIA label
 
 	affectsWinHTTP = "services · BITS"
 	affectsWinINET = "browsers · .NET"
@@ -39,22 +42,32 @@ func (m model) renderSysProxyPanel(width int) string {
 	ports := pilotLocalProxyPorts(m.cfg, m.activeProfile)
 	innerW := maxInt(1, width-4)
 
-	lines := []string{headerStyle.Render(
-		padRight("AFFECTS", osAffectsW) + padRight("STATE", osStateW) +
-			padRight("TARGET", osTargetW) + padRight("PILOT RELATION", osRelationW) + "VIA")}
+	columns := osProxyColumns{target: osTargetW, relation: osRelationW}
+	if innerW < osAffectsW+osStateW+osTargetW+osRelationW+osLayerW {
+		columns = osProxyColumns{
+			target:   innerW - osAffectsW - osStateW - osCompactRelationW - osLayerW,
+			relation: osCompactRelationW,
+		}
+	}
+	var lines []string
+	if columns.stacked() {
+		lines = append(lines, headerStyle.Render("VIA  STATE · TARGET"), dimStyle.Render("     AFFECTS · PILOT RELATION"))
+	} else {
+		lines = append(lines, headerStyle.Render(columns.row("AFFECTS", "STATE", "TARGET", "PILOT RELATION", "VIA")))
+	}
 
 	wh := m.sysProxy.WinHTTP
 	whState, whTarget, whActive := "direct", "", false
 	if !wh.Direct && wh.Server != "" {
 		whState, whTarget, whActive = "on", wh.Server, true
 	}
-	lines = append(lines, m.osProxyRow(affectsWinHTTP, whState, whTarget, whActive, ports, "WinHTTP"))
+	lines = append(lines, m.osProxyRow(columns, affectsWinHTTP, whState, whTarget, whActive, ports, "WinHTTP"))
 
 	wu := m.sysProxy.WinINETUser
-	lines = append(lines, m.osProxyRow(affectsWinINET, wininetState(wu), wu.Server, wu.Enable && wu.Server != "", ports, "WinINET (user)"))
+	lines = append(lines, m.osProxyRow(columns, affectsWinINET, wininetState(wu), wu.Server, wu.Enable && wu.Server != "", ports, "WinINET (user)"))
 
 	if hk := m.sysProxy.WinINETMachine; hk.Enable || hk.Server != "" || hk.AutoConfigURL != "" {
-		lines = append(lines, m.osProxyRow(affectsHKLM, wininetState(hk), hk.Server, hk.Enable && hk.Server != "", ports, "WinINET (HKLM)"))
+		lines = append(lines, m.osProxyRow(columns, affectsHKLM, wininetState(hk), hk.Server, hk.Enable && hk.Server != "", ports, "WinINET (HKLM)"))
 	}
 
 	envTarget := m.sysProxy.EnvProxy.HTTPSProxy
@@ -65,7 +78,7 @@ func (m model) renderSysProxyPanel(width int) string {
 	if envTarget != "" {
 		envState = "set"
 	}
-	lines = append(lines, m.osProxyRow(affectsENV, envState, envTarget, envTarget != "", ports, "ENV HTTP(S)_PROXY"))
+	lines = append(lines, m.osProxyRow(columns, affectsENV, envState, envTarget, envTarget != "", ports, osEnvLayer))
 
 	// Detail lines (the long values that don't fit a column).
 	var details []string
@@ -98,7 +111,7 @@ func (m model) renderSysProxyPanel(width int) string {
 // an active layer whose loopback target matches a Pilot port reads as "✓ → Pilot
 // (<name>)"; any other target is "✗ bypass — not Pilot"; an inactive layer is
 // "— no proxy".
-func (m model) osProxyRow(affects, state, target string, active bool, ports map[int]bool, via string) string {
+func (m model) osProxyRow(columns osProxyColumns, affects, state, target string, active bool, ports map[int]bool, via string) string {
 	disp := "—"
 	relation := dimStyle.Render("— no proxy")
 	if active {
@@ -111,8 +124,25 @@ func (m model) osProxyRow(affects, state, target string, active bool, ports map[
 			relation = lvlWarnStyle.Render("✗ bypass — not Pilot")
 		}
 	}
+	return columns.row(affects, state, disp, relation, via)
+}
+
+type osProxyColumns struct {
+	target, relation int
+}
+
+func (c osProxyColumns) stacked() bool {
+	return c.target < osMinTargetW
+}
+
+func (c osProxyColumns) row(affects, state, target, relation, via string) string {
+	if c.stacked() {
+		return via + "  " + state + " · " + truncateTail(target, osTargetW-1) + "\n" +
+			"  " + affects + " · " + relation
+	}
 	return padRight(affects, osAffectsW) + padRight(state, osStateW) +
-		padRight(truncateTail(disp, osTargetW-1), osTargetW) + padRight(relation, osRelationW) + via
+		padRight(truncateTail(target, c.target-1), c.target) +
+		padRight(truncateTail(relation, c.relation-1), c.relation) + via
 }
 
 func wininetState(p discover.WinINETProxy) string {

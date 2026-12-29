@@ -171,7 +171,7 @@ clients:
     color: green
     adapter: "Cisco AnyConnect"
     profile: "Corp VPN"
-    hint: "Open Cisco AnyConnect and connect to the \"Corp VPN\" profile."
+    hint: "Start Cisco AnyConnect and connect to the \"Corp VPN\" profile."
     wait_for_up: 60s
     # Layer-2 opt-in: require OS FlagUp, not just adapter presence. Catches
     # admin-disable / no-carrier / WFP block even when the adapter still shows
@@ -201,7 +201,7 @@ clients:
   #   # reconnect_args: ["disconnect"]
   #   profile: "Corp VPN"
   #   wait_for_up: 30s
-  #   hint: "If the CLI cannot bring the VPN up, open AnyConnect and check the saved credentials."
+  #   hint: "If the CLI cannot connect, open AnyConnect and check its saved credentials."
   #
   # Cisco with a password + TOTP login: bin\cisco-login.exe answers the gateway
   # by prompt label and, when the gateway requires a new password, generates,
@@ -225,7 +225,7 @@ clients:
     adapter: "OV-Home"
     adapter_watcher: true
     profile: "home.ovpn"
-    hint: "Open OpenVPN GUI and connect the home.ovpn profile."
+    hint: "Start OpenVPN GUI and connect to the home.ovpn profile."
     wait_for_up: 30s
     # Fallback while this client is down (needs routing.on_client_down: block):
     # its routes use another policy exit instead of rejecting, and names that
@@ -250,7 +250,7 @@ clients:
   #   color: Yellow
   #   adapter: "OpenVPN Connect"
   #   adapter_watcher: true
-  #   hint: "Open OpenVPN Connect, import the profile and connect."
+  #   hint: "Start OpenVPN Connect, import the profile, and connect."
   #   wait_for_up: 45s
 
   v2rayn-attached:
@@ -259,7 +259,7 @@ clients:
     kind: v2rayn
     color: blue
     port: 10808
-    hint: "Start v2rayN and make sure SOCKS listens on 10808."
+    hint: "Start v2rayN and check that its SOCKS proxy is listening on port 10808."
     wait_for_up: 10s
 
   # Happ (Xray-core GUI). run_by=user: you run it, the supervisor checks SOCKS.
@@ -272,7 +272,7 @@ clients:
   #   kind: happ
   #   color: magenta
   #   port: 10808
-  #   hint: "Start Happ, connect a profile and enable local SOCKS 10808 (TUN off)."
+  #   hint: "Start Happ and connect the profile. Enable the local SOCKS proxy on port 10808 and turn off TUN."
   #   wait_for_up: 10s
 
   # run_by=master: the supervisor starts the binary itself and restarts
@@ -354,6 +354,20 @@ access_groups:
 #                   AFTER the auto client-endpoint bypass), an ordered
 #                   routing.rules entry can win against the bypass — use tag:
 #                   to force a destination through an override outbound.
+#   rules[].killswitch — true: the rule's IPv4 ip_cidr networks may leave
+#                   this host only through the sing-box TUN. The pilot keeps
+#                   one Windows Firewall rule (vpn-pilot-killswitch) that
+#                   blocks them from every other local address, and the rule
+#                   stays while sing-box restarts, after a crash and while the
+#                   pilot is not running. Use it for a VPN server whose
+#                   handshake you route through a policy exit: the VPN client
+#                   then cannot reach its server over the raw uplink. The
+#                   outbound must be tag:<extra-outbound> or a proxy client,
+#                   never direct or a tunnel client (sing-box would dial from
+#                   an address the rule blocks). Rewritten on every start and
+#                   config switch; removed when no rule sets it. Remove by
+#                   hand: netsh advfirewall firewall delete rule
+#                   name=vpn-pilot-killswitch
 #
 # Routes through `via:ac-corp` materialise as outbound bind_interface (tunnel)
 # or SOCKS (proxy) under the hood — the YAML stays high-level.
@@ -417,6 +431,12 @@ routing:
       outbound: direct
     - match: { process_name: ["teams.exe"] }
       outbound: via:ac-corp
+    # The corp VPN gateway's handshake goes out through a policy exit, and the
+    # firewall keeps it from falling back to the raw uplink when sing-box is
+    # down (see rules[].killswitch above).
+    # - match: { ip_cidr: ["192.0.2.10/32"] }
+    #   outbound: tag:home-exit
+    #   killswitch: true
     # rule_set matches a set declared via singbox.overrides.patches (local .srs
     # or .rules.json files). Put a rule here — in routing.rules — whenever the
     # destination MUST leave from one specific exit, e.g. a site that accepts
@@ -462,6 +482,19 @@ dns:
 #       name_servers: [172.19.0.2, 10.1.1.1]
 #       client: ac-corp
 #       client_name_servers: [10.1.1.1]
+
+# -----------------------------------------------------------------------------
+# Host fallback (auto-only): keep these names reachable by their last known
+# address while DNS does not answer for them. internal/hostpin asks the pilot's
+# DNS every 15 s and remembers each address; after two failed checks in a row,
+# and only if the server at the remembered address proves itself with a TLS
+# certificate for that name, the address goes into a marked block of the Windows
+# hosts file. The block is removed when DNS answers again and when the pilot
+# stops; a name you list in hosts yourself is left alone.
+# Full host names serving HTTPS on port 443 only: no wildcards, no suffixes.
+# -----------------------------------------------------------------------------
+# host_fallback:
+#   names: [wiki.corp.example.com, git.corp.example.com]
 
 # -----------------------------------------------------------------------------
 # Runtime probes (observation-only).

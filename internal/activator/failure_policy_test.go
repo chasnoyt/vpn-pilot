@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -13,6 +14,36 @@ import (
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/events"
 )
+
+func TestCLI_OfflinePreservesToolVerdict(t *testing.T) {
+	for _, class := range []failureClass{failAuth, failConfig, failThrottled} {
+		t.Run(class.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				installNetGate(t, newFakeNetGate(true))
+				a := &cliActivator{name: "client", policy: newFailurePolicy(2, time.Minute, time.Hour)}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				stopped := make(chan struct{})
+				close(stopped)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					a.handleAttemptFailure(ctx, zerolog.Nop(), nil, errors.New("tool exit"),
+						class, time.Minute, false, func() {}, stopped)
+				}()
+				synctest.Wait()
+				select {
+				case <-done:
+					t.Fatal("offline gate discarded tool verdict and allowed another attempt")
+				default:
+				}
+				if class != failThrottled && a.Observe() != StateFrozen {
+					t.Fatalf("state = %v, want a manual hold", a.Observe())
+				}
+			})
+		})
+	}
+}
 
 // The table itself, without processes: what each class does to the window,
 // the frozen series and the next attempt.

@@ -94,11 +94,11 @@ type selectorGuardState struct {
 // supervisor-owned state and never touches third-party clients; an
 // unreachable clash_api (sing-box starting/down) is a liveness matter other
 // surfaces already report, so the guard stays silent on read errors.
-func (o *Orchestrator) startEgressSelectorGuard(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startEgressSelectorGuard(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || !o.cfg().HotProfileSwitch() {
 		return nil
 	}
-	updates := make(chan string, 1)
+	updates := newProfileUpdates()
 	go func() {
 		active := profile
 		state := &selectorGuardState{}

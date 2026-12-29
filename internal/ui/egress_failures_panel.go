@@ -57,7 +57,7 @@ func (m model) renderEgressFailures(width int) string {
 			padRight(truncateTail(s.Host, efHostW-1), efHostW)+
 				padRight(truncateTail(valueOrDash(s.Via), efViaW-1), efViaW)+
 				egressCauseCell(s.Cause)+
-				padRight(strconv.Itoa(s.Count), 6)+
+				padRight(hitCount(s.Count), 6)+
 				padRight(s.Last.Format("15:04:05"), 10)+
 				handshakeSpan(s.First, s.Last))
 	}
@@ -68,6 +68,14 @@ func (m model) renderEgressFailures(width int) string {
 		"%d failure(s) to %d host(s) in last 10m — routing OK, break is downstream. Resets on sing-box restart.",
 		total, len(stats))))
 	return boxed(title, strings.Join(lines, "\n"), borderWarn, width)
+}
+
+// hitCount fits the six-column HITS cell of the failure panels, gap included.
+func hitCount(n int) string {
+	if n < 100_000 {
+		return strconv.Itoa(n)
+	}
+	return strconv.Itoa(n/1000) + "k"
 }
 
 // egressCauseCell renders the CAUSE column padded to efCauseW, coloured by

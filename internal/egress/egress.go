@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -28,9 +30,9 @@ const (
 // Info is the snapshot returned by Lookup. All fields are best-effort; on
 // failure Err carries a short cause string and the rest stays zero.
 type Info struct {
-	IP          string    // public IPv4 as seen via TUN
-	IP6         string    // public IPv6 as seen via TUN; non-empty often signals leak when v6 not configured
-	CountryCode string    // ISO-3166-1 alpha-2, e.g. "DE"
+	IP          string // public IPv4 as seen via TUN
+	IP6         string // public IPv6 as seen via TUN; non-empty often signals leak when v6 not configured
+	CountryCode string // ISO-3166-1 alpha-2, e.g. "DE"
 	Region      string
 	City        string
 	Org         string // organisation name without "ASxxx " prefix
@@ -67,9 +69,10 @@ func (i Info) Summary() string {
 }
 
 // Lookuper performs single-shot egress probes. Reusable across calls; the
-// HTTP client is goroutine-safe.
+// HTTP clients are goroutine-safe.
 type Lookuper struct {
-	HTTPClient *http.Client
+	HTTPClient *http.Client // the IPv4/metadata request
+	V6Client   *http.Client // the IPv6 leak probe
 	PrimaryURL string
 	V6URL      string
 	UserAgent  string
@@ -81,11 +84,27 @@ func NewLookuper(timeout time.Duration) *Lookuper {
 		timeout = defaultTimeout
 	}
 	return &Lookuper{
-		HTTPClient: &http.Client{Timeout: timeout},
+		HTTPClient: directClient("tcp4", timeout),
+		V6Client:   directClient("tcp6", timeout),
 		PrimaryURL: defaultPrimaryURL,
 		V6URL:      defaultV6URL,
 		UserAgent:  defaultUserAgent,
 	}
+}
+
+// directClient connects over one address family and never through a proxy. The
+// default transport follows HTTP(S)_PROXY: the answer would then describe the
+// proxy's exit, and an IPv6-capable proxy would read as an IPv6 leak of this host.
+// Each probe opens its own connection, so it takes the route in effect now.
+func directClient(network string, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout}
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		},
+		TLSHandshakeTimeout: timeout,
+		DisableKeepAlives:   true,
+	}}
 }
 
 // Lookup runs both the primary IPv4/metadata request and the IPv6 leak probe
@@ -128,7 +147,7 @@ func (l *Lookuper) Lookup(ctx context.Context) Info {
 }
 
 func (l *Lookuper) fetchPrimary(ctx context.Context) (Info, error) {
-	body, err := l.fetch(ctx, l.PrimaryURL)
+	body, err := l.fetch(ctx, l.HTTPClient, l.PrimaryURL)
 	if err != nil {
 		return Info{}, err
 	}
@@ -136,18 +155,18 @@ func (l *Lookuper) fetchPrimary(ctx context.Context) (Info, error) {
 }
 
 func (l *Lookuper) fetchV6(ctx context.Context) (string, error) {
-	body, err := l.fetch(ctx, l.V6URL)
+	body, err := l.fetch(ctx, l.V6Client, l.V6URL)
 	if err != nil {
 		return "", err
 	}
-	ip := strings.TrimSpace(string(body))
-	if ip == "" {
-		return "", errors.New("empty v6 response")
+	ip, err := netip.ParseAddr(strings.TrimSpace(string(body)))
+	if err != nil || !ip.Is6() || ip.Is4In6() {
+		return "", errors.New("the v6 probe did not answer with an IPv6 address")
 	}
-	return ip, nil
+	return ip.String(), nil
 }
 
-func (l *Lookuper) fetch(ctx context.Context, url string) ([]byte, error) {
+func (l *Lookuper) fetch(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -156,7 +175,7 @@ func (l *Lookuper) fetch(ctx context.Context, url string) ([]byte, error) {
 		req.Header.Set("User-Agent", l.UserAgent)
 	}
 	req.Header.Set("Accept", "application/json, text/plain")
-	resp, err := l.HTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

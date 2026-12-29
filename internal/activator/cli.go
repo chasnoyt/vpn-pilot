@@ -16,6 +16,7 @@ import (
 	"singbox-watchdog/internal/boundedexec"
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/events"
+	"singbox-watchdog/internal/i18n"
 	"singbox-watchdog/internal/logger"
 	"singbox-watchdog/internal/process"
 )
@@ -122,11 +123,12 @@ func (a *cliActivator) Hint() string {
 			return h.Suggestion
 		}
 		if a.spec.Hint != "" {
-			return a.spec.Hint
+			return config.DisplayClientHint(a.spec.Hint)
 		}
-		return fmt.Sprintf("CLI-подключение %s не удалось несколько раз подряд. Проверьте сохранённые учётные данные или подключите клиент вручную.", a.name)
+		return fmt.Sprintf(i18n.Text("CLI-подключение %s не удалось несколько раз подряд. Проверьте сохранённые учётные данные или подключите клиент вручную.",
+			"Several attempts to connect %s from the command line failed. Check the saved credentials or connect the client manually."), a.name)
 	case StateDegraded, StateDown:
-		return a.spec.Hint
+		return config.DisplayClientHint(a.spec.Hint)
 	}
 	return ""
 }
@@ -479,10 +481,9 @@ func (a *cliActivator) handleAttemptFailure(
 	}
 
 	a.forward(log, bus, events.LvlWarn, "%s CLI attempt failed: %v", a.name, err)
-	// A failure without an uplink says nothing about the client: it must not
-	// walk the client toward Frozen (or along a frozen series), and the loop
-	// parks in awaitUplink instead of backing off.
-	if netGateOffline() {
+	// Only transient failures are inconclusive offline. A tool's explicit
+	// hold or retry-after still applies when the uplink returns.
+	if class == failTransient && netGateOffline() {
 		a.forward(log, bus, events.LvlInfo, "%s: failed without an internet uplink — not counted toward the restart window", a.name)
 		return true
 	}

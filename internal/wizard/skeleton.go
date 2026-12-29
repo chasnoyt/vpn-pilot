@@ -190,7 +190,7 @@ func (sr skeletonResult) Apply(cfg *config.Config) {
 		if p == nil {
 			continue
 		}
-		spec := p.Template // value copy
+		spec := p.localizedTemplate()
 		spec.Adapter = sc.Adapter
 		if sc.Port > 0 {
 			spec.Port = sc.Port
@@ -387,7 +387,7 @@ func specFromSkeleton(sc skeletonClient) (string, config.ClientSpec, bool) {
 	if p == nil {
 		return "", config.ClientSpec{}, false
 	}
-	spec := p.Template
+	spec := p.localizedTemplate()
 	spec.Adapter = sc.Adapter
 	if sc.Port > 0 {
 		spec.Port = sc.Port

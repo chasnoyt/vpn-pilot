@@ -95,7 +95,10 @@ func (r *Recoverer) Run(ctx context.Context) (Report, error) {
 	var rep Report
 
 	pids, err := r.pidsFn(ctx, "watchdog")
-	if err == nil && len(pids) > 0 {
+	if err != nil {
+		return rep, fmt.Errorf("check for a running watchdog: %w", err)
+	}
+	if len(pids) > 0 {
 		return rep, fmt.Errorf("a watchdog process is running (PID %v) — its guards own the adapter state; stop it first", pids)
 	}
 
@@ -169,11 +172,17 @@ func (r *Recoverer) sweepStaleLock(ctx context.Context) []Action {
 	if len(names) == 0 && strings.TrimSpace(info.AdapterName) != "" {
 		names = []string{info.AdapterName} // schema-1 single-adapter form
 	}
+	resolved := true
 	for _, name := range names {
-		out = append(out, r.enableIfDisabled(ctx, name, "stale lock"))
+		a := r.enableIfDisabled(ctx, name, "stale lock")
+		out = append(out, a)
+		resolved = resolved && a.Done
 	}
 	if r.dryRun {
 		out = append(out, Action{Kind: "remove-lock", Target: r.lockPath, Done: false, Note: "dry-run"})
+		return out
+	}
+	if !resolved {
 		return out
 	}
 	if err := os.Remove(r.lockPath); err != nil {
@@ -192,8 +201,8 @@ func (r *Recoverer) sweepStaleLock(ctx context.Context) []Action {
 func (r *Recoverer) sweepStaleTUN(ctx context.Context) []Action {
 	var out []Action
 	status, err := r.adapterStatus(ctx, r.tunIface)
-	if err != nil {
-		return out // adapter absent — nothing stale
+	if err != nil || status == "Absent" {
+		return out
 	}
 	if strings.EqualFold(status, "Up") {
 		r.log(LevelInfo, fmt.Sprintf("%s: TUN %q is Up outside a watchdog session — leaving it alone", logPrefix, r.tunIface))
@@ -233,17 +242,17 @@ func (r *Recoverer) sweepStaleTUN(ctx context.Context) []Action {
 }
 
 // enableIfDisabled re-enables one adapter if (and only if) it is currently
-// Disabled. Absent adapter counts as resolved — the residue is gone.
+// Disabled. A failed lookup does not establish that the adapter is gone.
 func (r *Recoverer) enableIfDisabled(ctx context.Context, name, source string) Action {
 	a := Action{Kind: "enable-adapter", Target: name}
 	status, err := r.adapterStatus(ctx, name)
 	if err != nil {
-		a.Done = true
-		a.Note = "adapter not visible — nothing to undo (" + source + ")"
+		a.Note = "Get-NetAdapter failed: " + err.Error()
+		r.log(LevelWarn, fmt.Sprintf("%s: %s", logPrefix, a.Note))
 		return a
 	}
 	if !strings.EqualFold(status, "Disabled") {
-		a.Done = true
+		a.Done = !r.dryRun
 		a.Note = "already " + status + " (" + source + ")"
 		return a
 	}
@@ -267,13 +276,18 @@ func (r *Recoverer) enableIfDisabled(ctx context.Context, name, source string) A
 
 func (r *Recoverer) adapterStatus(ctx context.Context, name string) (string, error) {
 	cmd := fmt.Sprintf(
-		"(Get-NetAdapter -Name '%s' -IncludeHidden -ErrorAction Stop).Status",
+		"$a = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.Name -eq '%s' }); "+
+			"if ($a.Count -eq 0) { 'Absent' } else { ($a).Status }",
 		psquote.Escape(name))
 	out, err := r.psFn(ctx, cmd)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(out), nil
+	status := strings.TrimSpace(out)
+	if status == "" {
+		return "", fmt.Errorf("empty adapter status for %q", name)
+	}
+	return status, nil
 }
 
 // runPS mirrors the guard packages' PowerShell runner.

@@ -437,8 +437,7 @@ func (g *Guard) emitExhaustedAlert(bus *events.Bus, c TunnelClient, r dataResult
 	if bus == nil {
 		return
 	}
-	select {
-	case bus.Events <- events.Event{
+	bus.Publish(events.Event{
 		Kind: events.RuntimeAlert,
 		At:   g.nowFn(),
 		RuntimeAlert: events.ConfigFinding{
@@ -448,7 +447,5 @@ func (g *Guard) emitExhaustedAlert(bus *events.Bus, c TunnelClient, r dataResult
 			Suggestion: manualHintForKind(c.Kind),
 			Client:     c.Name,
 		},
-	}:
-	default:
-	}
+	})
 }

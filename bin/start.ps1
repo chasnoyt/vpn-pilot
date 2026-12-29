@@ -31,6 +31,10 @@
     config.yaml in the repo root (parent of this script's folder) — the
     single canonical config. bin/config.yaml is no longer read (B91).
 
+.PARAMETER Language
+    Use en for English or ru for the existing Russian interface. Without
+    this option, watchdog uses VPN_PILOT_LANG or its build default.
+
 .PARAMETER NoGuard
     Skip the Disable-NetAdapter step entirely. Useful for debugging the
     wrapper itself, or when launching watchdog without a Karing profile.
@@ -71,7 +75,9 @@ param(
     [switch]$NoGuard,
     [switch]$NoPicker,
     [switch]$LegacyPicker,
-    [int]$PickTimeoutSeconds = 10
+    [int]$PickTimeoutSeconds = 10,
+    [ValidateSet("en", "ru")]
+    [string]$Language
 )
 
 # Was -ConfigPath supplied by the caller? Captured before any defaulting below, because
@@ -80,6 +86,13 @@ param(
 $ConfigWasExplicit = $PSBoundParameters.ContainsKey('ConfigPath')
 
 $ErrorActionPreference = "Stop"
+
+if (-not $Language -and -not [string]::IsNullOrWhiteSpace($env:VPN_PILOT_LANG)) {
+    $Language = $env:VPN_PILOT_LANG.Trim()
+    if ($Language -notin @("en", "ru")) {
+        throw "VPN_PILOT_LANG must be en or ru."
+    }
+}
 
 # ----- Defensive terminal-mode reset on entry --------------------------
 # If a previous watchdog session died ungracefully (Stop-Process -Force,
@@ -129,7 +142,7 @@ $LogFile  = Join-Path $ScriptDir "karing-guard.log"
 
 function Write-GuardLog {
     param(
-        [ValidateSet("INFO","WARN","ERROR")]
+        [ValidateSet("DEBUG","INFO","WARN","ERROR")]
         [string]$Level,
         [string]$Message
     )
@@ -533,6 +546,7 @@ if (-not (Test-IsAdmin)) {
     }
     if ($WatchdogExe)  { $argv += @("-WatchdogExe","`"$WatchdogExe`"") }
     if ($ConfigPath)   { $argv += @("-ConfigPath","`"$ConfigPath`"") }
+    if ($Language)     { $argv += @("-Language", $Language) }
     if ($NoGuard)      { $argv += "-NoGuard" }
     # Menu policy must survive elevation: the elevated instance is the one that
     # launches watchdog.exe and therefore decides whether the in-app menu runs.
@@ -670,6 +684,9 @@ try {
     # or when the caller asked for no menu at all - and then record that choice, since
     # the app only records what its own menu picked.
     $wdArgs = @("--config","`"$ConfigPath`"")
+    if ($Language) {
+        $wdArgs = @("--lang", $Language) + $wdArgs
+    }
     if ($NoPicker -or $LegacyPicker) {
         $wdArgs += "--no-pick"
         Save-ConfigSelection -Path $ConfigPath

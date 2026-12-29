@@ -18,11 +18,11 @@ import (
 // Observation-only: never blocks traffic, restarts clients, or changes routing
 // state. Emits events.EgressChecked on every tick (success or failure) and a
 // RuntimeAlert on confirmed IPv6 leak / cleared leak.
-func (o *Orchestrator) startEgressVisibilityLoop(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startEgressVisibilityLoop(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || !o.cfg().Egress.Enabled {
 		return nil
 	}
-	updates := make(chan string, 1)
+	updates := newProfileUpdates()
 	interval := o.cfg().Egress.Interval
 	if interval <= 0 {
 		interval = 5 * time.Minute
@@ -64,10 +64,7 @@ func (o *Orchestrator) startEgressVisibilityLoop(ctx context.Context, profile st
 				if p != "" {
 					active = p
 				}
-				// Reset state on profile switch: a new profile may legitimately
-				// have a different exit country/ASN, and v6-leak signal may
-				// flip due to a different outbound stack.
-				state.reset()
+				o.forgetProfileEgress(state)
 				emit()
 			case <-ticker.C:
 				emit()
@@ -92,10 +89,16 @@ func newEgressVisibilityState() *egressVisibilityState {
 	return &egressVisibilityState{}
 }
 
-func (s *egressVisibilityState) reset() {
-	s.lastCountry = ""
-	s.v6LeakActive = false
-	s.geoMismatchActive = false
+// forgetProfileEgress drops what was learned about the previous profile's exit: a
+// new one may have another country and expectation. Its geo alert is withdrawn, not
+// just forgotten — nothing else would take it down. The IPv6 leak is a fact about
+// the host and stays until a probe says otherwise.
+func (o *Orchestrator) forgetProfileEgress(state *egressVisibilityState) {
+	state.lastCountry = ""
+	if state.geoMismatchActive {
+		state.geoMismatchActive = false
+		o.emitRuntimeAlert(events.ConfigFinding{Level: 0, Field: "egress.geo_mismatch", Message: "the profile this exit was expected for is no longer active"})
+	}
 }
 
 func (o *Orchestrator) publishEgressInfo(profile string, info egress.Info, leakCheck bool, state *egressVisibilityState) {
@@ -106,6 +109,9 @@ func (o *Orchestrator) publishEgressInfo(profile string, info egress.Info, leakC
 	if info.Err != "" {
 		logger.Forward(o.log, o.bus, events.LvlInfo, events.SrcSupervisor, "",
 			"egress lookup failed: "+info.Err)
+		if leakCheck && info.IP6 != "" {
+			o.checkIPv6Leak(info, state) // the IPv6 probe answered on its own
+		}
 		return
 	}
 	logger.Forward(o.log, o.bus, events.LvlInfo, events.SrcSupervisor, "",
@@ -118,11 +124,13 @@ func (o *Orchestrator) publishEgressInfo(profile string, info egress.Info, leakC
 		state.lastCountry = info.CountryCode
 	}
 	o.checkEgressGeoExpectation(profile, info, state)
-	if !leakCheck {
-		return
+	if leakCheck {
+		o.checkIPv6Leak(info, state)
 	}
-	expectV6 := o.expectIPv6InTun()
-	leakNow := info.IP6 != "" && !expectV6
+}
+
+func (o *Orchestrator) checkIPv6Leak(info egress.Info, state *egressVisibilityState) {
+	leakNow := info.IP6 != "" && !o.cfg().TUNCarriesIPv6()
 	switch {
 	case leakNow && !state.v6LeakActive:
 		state.v6LeakActive = true
@@ -130,7 +138,7 @@ func (o *Orchestrator) publishEgressInfo(profile string, info egress.Info, leakC
 			Level:      1,
 			Field:      "egress.ipv6_leak",
 			Message:    fmt.Sprintf("IPv6 leak detected: public IPv6 %s reachable while sing-box TUN has no IPv6 address — traffic is egressing direct", info.IP6),
-			Suggestion: "either set singbox.tun_inet6_address (route v6 through sing-box too) or disable IPv6 on the host adapters",
+			Suggestion: "disable IPv6 on the host adapters, or take it into the TUN: add an IPv6 address at /inbounds/0/address/- (singbox.overrides.patches) and list 0.0.0.0/1, 128.0.0.0/1, ::/1 and 8000::/1 in singbox.tun_route_address",
 		}
 		o.emitRuntimeAlert(alert)
 		logger.Forward(o.log, o.bus, events.LvlWarn, events.SrcSupervisor, "",
@@ -190,21 +198,4 @@ func (o *Orchestrator) checkEgressGeoExpectation(profile string, info egress.Inf
 		logger.Forward(o.log, o.bus, events.LvlInfo, events.SrcSupervisor, "",
 			"egress geo matches expectation for profile "+profile)
 	}
-}
-
-// expectIPv6InTun reports whether the active sing-box TUN advertises an IPv6
-// address. Current generator does not emit IPv6 by default; manual config
-// mode and overrides are inspected best-effort.
-func (o *Orchestrator) expectIPv6InTun() bool {
-	if o.cfg() == nil {
-		return false
-	}
-	for _, in := range o.cfg().SingBox.Overrides.ExtraInbounds {
-		if t, _ := in["type"].(string); t == "tun" {
-			if v, ok := in["inet6_address"]; ok && v != nil && fmt.Sprint(v) != "" {
-				return true
-			}
-		}
-	}
-	return false
 }

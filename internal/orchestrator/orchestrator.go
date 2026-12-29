@@ -96,6 +96,10 @@ type Orchestrator struct {
 	// (B26). Nil-safe via journal.Append semantics.
 	journal *journal.Journal
 
+	// bgWriters counts the guard loops that write rule-set files next to the
+	// effective config; Run joins them before it returns (bgwriters.go).
+	bgWriters sync.WaitGroup
+
 	// upstreamRejectSink receives attributed `socks5: request rejected` lines
 	// from the sing-box log pipeline so the underlay resource watcher can
 	// correlate them with that client's thread/handle curve. nil = no sink.
@@ -108,6 +112,11 @@ type Orchestrator struct {
 	// burst threshold crossed long ago. nil-safe (tests constructing
 	// Orchestrator{} directly never fire the send).
 	failClosedFlowCh chan failClosedFlowFailure
+
+	// ruleSetReloadCh carries the tags of rule-sets sing-box failed to
+	// re-read, from the log pipeline to the repair loop (ruleset_repair.go).
+	// nil-safe like failClosedFlowCh.
+	ruleSetReloadCh chan string
 
 	// underlay is the active client set the fail-closed guard samples
 	// (routing.on_client_down: block). The main loop replaces it on start,
@@ -163,6 +172,7 @@ func New(cfg *config.Config, bus *events.Bus, cmds *events.Commands, log zerolog
 		arbiterDisabled:  map[string]string{},
 		tunPlaneKickCh:   make(chan struct{}, 1),
 		failClosedFlowCh: make(chan failClosedFlowFailure, 64),
+		ruleSetReloadCh:  make(chan string, 16),
 		egressAlarm:      &egressAlarm{},
 	}
 }
@@ -359,7 +369,7 @@ func (o *Orchestrator) buildSingBoxForStart(profile string) activator.Activator 
 	return sb
 }
 
-func (o *Orchestrator) startSingBox(ctx context.Context, profile string, degraded chan<- string) (activator.Activator, error) {
+func (o *Orchestrator) startSingBox(ctx context.Context, profile string, degraded chan<- degradation) (activator.Activator, error) {
 	sb := o.buildSingBoxForStart(profile)
 	if sb.Observe() != activator.StateConfigError {
 		if err := o.waitForSingBoxPorts(ctx); err != nil {
@@ -375,17 +385,21 @@ func (o *Orchestrator) startSingBox(ctx context.Context, profile string, degrade
 		}
 	}
 	o.singboxCur.Store(&singBoxHolder{a: sb})
-	deg, err := sb.Start(ctx, o.log, o.bus)
+	// sing-box ends only when shutdown() or restartSingBox stops it, never with
+	// the run context (B264): a signal cancels that context for every activator
+	// at once, so sing-box got CTRL_BREAK in the same second the driven tunnels
+	// began their disconnect, and their goodbye left over the raw uplink.
+	deg, err := sb.Start(context.WithoutCancel(ctx), o.log, o.bus)
 	if err != nil {
 		return sb, err
 	}
 	logger.Forward(o.log, o.bus, events.LvlInfo, events.SrcSingBox, "",
 		"DNS resolver bypass active: port-53 traffic to live adapter resolvers bypasses sing-box (dynamic rule-set, route.rules[1])")
-	go watchDeg("sing-box", deg, degraded)
+	go watchDeg(ctx, "sing-box", deg, degraded)
 	return sb, nil
 }
 
-func (o *Orchestrator) restartSingBox(ctx context.Context, current activator.Activator, profile string, degraded chan<- string, reason string) (activator.Activator, bool) {
+func (o *Orchestrator) restartSingBox(ctx context.Context, current activator.Activator, profile string, degraded chan<- degradation, reason string) (activator.Activator, bool) {
 	if o.stopActivator(current) {
 		o.cleanupStoppedSingBoxTUN()
 	}
@@ -418,19 +432,33 @@ type clientEntry struct {
 	name string
 	a    activator.Activator
 	deg  <-chan struct{}
+	spec config.ClientSpec // what a was built from
+}
+
+// watchesTheSame reports whether an activator built from a still supervises what
+// b describes: the same surface (adapter or port), brought up the same way. The
+// commands and arguments are left out — a live session is not dropped for what
+// only the next one will use, they apply when the pilot starts.
+func watchesTheSame(a, b config.ClientSpec) bool {
+	return a.RunBy == b.RunBy && a.Type == b.Type && a.Port == b.Port &&
+		a.Adapter == b.Adapter && a.AdapterWatcher == b.AdapterWatcher
 }
 
 // Run blocks until ctx is cancelled or CmdShutdown arrives. It brings up every
 // client in the active profile (non-blocking — run_by=user clients that
 // are Down just show hints in the TUI), then starts sing-box. Shutdown is the
 // reverse: sing-box first so no packets get routed into dying adapters, then
-// clients.
+// clients — except tunnel sessions the pilot drives, which end before sing-box
+// so their underlay never falls back to the raw uplink (B264).
 func (o *Orchestrator) Run(ctx context.Context) error {
 	return o.RunProfile(ctx, o.cfg().DefaultProfile)
 }
 
 // RunProfile starts the chosen client set without changing the YAML default.
 func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
+	// Deferred before cancel, so it runs after it: Run does not return while a
+	// guard loop can still write a rule-set file next to the effective config.
+	defer o.joinBackgroundWriters()
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -446,9 +474,9 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 	o.setUnderlayClients(clients)
 
 	// ---- main loop ----
-	// Size the channel for the largest possible profile so a future
-	// CmdSwitchProfile to a bigger set still has buffer slack.
-	degraded := make(chan string, maxProfileSize(o.cfg())+1)
+	// The buffer is slack, not capacity: watchDeg waits for a busy loop instead
+	// of dropping, so a reload to a bigger profile cannot lose a signal.
+	degraded := make(chan degradation, maxProfileSize(o.cfg())+1)
 
 	// ---- sing-box ----
 	// ConfigError pair: buildSingBoxForStart emits the event and stands up a
@@ -462,7 +490,7 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 	}
 
 	for i := range clients {
-		go watchDeg(clients[i].name, clients[i].deg, degraded)
+		go watchDeg(runCtx, clients[i].name, clients[i].deg, degraded)
 	}
 	probeProfiles := o.startProbeLoop(runCtx, active)
 	ownershipProfiles := o.startOwnershipMonitorLoop(runCtx, active)
@@ -473,11 +501,19 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 	o.startEgressBridge(runCtx)                                   // B111: watchdog-native HTTP-CONNECT proxy front (no-op unless enabled)
 	failClosedProfiles := o.startFailClosedGuard(runCtx, active)  // routing.on_client_down: block (no-op on pass)
 	dynBypassProfiles := o.startDynamicBypassLoop(runCtx, active) // find_process removal: resolver + client-endpoint bypass lists
+	o.startRuleSetRepairLoop(runCtx)                              // B265: rewrite a rule-set file sing-box failed to re-read
 	o.startTUNPlaneWatch(runCtx)                                  // B133.detect: runtime TUN TCP-plane probe (no-op unless wired)
 	o.kickTUNPlaneWatch()                                         // first verdict shortly after the initial sing-box start
 	o.startSingBoxPerfLoop(runCtx)                                // observation-only CPU/conns series for outage forensics
 	o.startUplinkAlerts(runCtx)                                   // "no internet uplink" chip (no-op without a gate)
 	o.startEgressAlarm(runCtx)                                    // "outbound connections failing" chip from the failure tally
+
+	// Every loop that follows the active profile. A reload keeps the profile, so
+	// the probe and ownership loops, which read the config on each tick, need no
+	// push there.
+	reloadFeeds := profileFeeds{egressAuditProfiles, egressVisibilityProfiles, directEgressProfiles,
+		egressSelectorProfiles, failClosedProfiles, dynBypassProfiles}
+	switchFeeds := append(profileFeeds{probeProfiles, ownershipProfiles}, reloadFeeds...)
 
 	for {
 		select {
@@ -485,7 +521,8 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 			o.shutdown(clients, singbox)
 			return nil
 
-		case name := <-degraded:
+		case d := <-degraded:
+			name := d.name
 			// sing-box closing its degraded channel means its goroutine exited —
 			// only happens on ctx cancel (a Frozen activator waits inside its own
 			// loop). Either way, nothing to restart.
@@ -495,13 +532,15 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 			// run_by=user client activators close their channel on Up->Down
 			// transitions; rebuild the activator in place so we keep watching for
 			// the adapter/port to become available again.
-			if idx := findClient(clients, name); idx >= 0 {
+			// Only the activator that sent the signal is rebuilt: after a switch
+			// away and back, the name belongs to a new one that is running fine.
+			if idx := findClient(clients, name); idx >= 0 && clients[idx].deg == d.deg {
 				if err := o.restartClient(runCtx, clients, idx); err != nil {
 					logger.Forward(o.log, o.bus, events.LvlError, events.SrcSupervisor, name,
 						fmt.Sprintf("rebuild activator failed: %v", err))
 					continue
 				}
-				go watchDeg(name, clients[idx].deg, degraded)
+				go watchDeg(runCtx, name, clients[idx].deg, degraded)
 				o.setUnderlayClients(clients)
 			}
 
@@ -595,42 +634,7 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 						singbox, _ = o.restartSingBox(runCtx, singbox, active, degraded, "restart sing-box on profile reload")
 					}
 				}
-				if egressAuditProfiles != nil {
-					select {
-					case egressAuditProfiles <- active:
-					default:
-					}
-				}
-				if egressVisibilityProfiles != nil {
-					select {
-					case egressVisibilityProfiles <- active:
-					default:
-					}
-				}
-				if directEgressProfiles != nil {
-					select {
-					case directEgressProfiles <- active:
-					default:
-					}
-				}
-				if egressSelectorProfiles != nil {
-					select {
-					case egressSelectorProfiles <- active:
-					default:
-					}
-				}
-				if failClosedProfiles != nil {
-					select {
-					case failClosedProfiles <- active:
-					default:
-					}
-				}
-				if dynBypassProfiles != nil {
-					select {
-					case dynBypassProfiles <- active:
-					default:
-					}
-				}
+				reloadFeeds.push(active)
 				o.notifyActive(active)
 				logger.Forward(o.log, o.bus, events.LvlInfo, events.SrcSupervisor, "",
 					fmt.Sprintf("profile %q reloaded", active))
@@ -656,54 +660,7 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 				// Restore any arbiter-Disabled adapter whose owning client is no
 				// longer in the new profile (e.g. switched off a karing profile).
 				o.restoreArbiterDisabledForSwitch(runCtx, active)
-				if probeProfiles != nil {
-					select {
-					case probeProfiles <- active:
-					default:
-					}
-				}
-				if ownershipProfiles != nil {
-					select {
-					case ownershipProfiles <- active:
-					default:
-					}
-				}
-				if egressAuditProfiles != nil {
-					select {
-					case egressAuditProfiles <- active:
-					default:
-					}
-				}
-				if egressVisibilityProfiles != nil {
-					select {
-					case egressVisibilityProfiles <- active:
-					default:
-					}
-				}
-				if directEgressProfiles != nil {
-					select {
-					case directEgressProfiles <- active:
-					default:
-					}
-				}
-				if egressSelectorProfiles != nil {
-					select {
-					case egressSelectorProfiles <- active:
-					default:
-					}
-				}
-				if failClosedProfiles != nil {
-					select {
-					case failClosedProfiles <- active:
-					default:
-					}
-				}
-				if dynBypassProfiles != nil {
-					select {
-					case dynBypassProfiles <- active:
-					default:
-					}
-				}
+				switchFeeds.push(active)
 				// Auto config RunBy: regenerate sing-box JSON for the new profile and
 				// restart sing-box — unless the new profile renders byte-identical
 				// bytes (B13.1 short-circuit, same rule as CmdReloadProfile) AND the
@@ -732,11 +689,11 @@ func (o *Orchestrator) RunProfile(ctx context.Context, active string) error {
 	}
 }
 
-func (o *Orchestrator) startProbeLoop(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startProbeLoop(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || !o.cfg().Probes.Enabled {
 		return nil
 	}
-	updates := make(chan string, 1)
+	updates := newProfileUpdates()
 	interval := o.cfg().Probes.Interval
 	if interval <= 0 {
 		interval = 30 * time.Second
@@ -856,7 +813,7 @@ func (o *Orchestrator) startClientsForProfile(ctx context.Context, profile strin
 		if err != nil {
 			return out, fmt.Errorf("start activator %q: %w", name, err)
 		}
-		out = append(out, clientEntry{name: name, a: a, deg: deg})
+		out = append(out, clientEntry{name: name, a: a, deg: deg, spec: spec})
 	}
 	return out, nil
 }
@@ -864,7 +821,8 @@ func (o *Orchestrator) startClientsForProfile(ctx context.Context, profile strin
 // switchProfile applies the diff between the current and requested profile's
 // client sets: clients no longer in the new profile are Stopped, clients newly
 // introduced are constructed and Started. Clients present in both stay up
-// untouched.
+// untouched, unless a reload changed the surface they are watched by — such a
+// client is stopped and built anew.
 //
 // The order is the rollback story. Every newly introduced activator is BUILT
 // before anything running is touched, so the failures a validated config can
@@ -876,7 +834,7 @@ func (o *Orchestrator) startClientsForProfile(ctx context.Context, profile strin
 // handed back the OLD slice after the removed clients had already been
 // stopped, so the orchestrator kept supervising activators it had itself
 // shut down.
-func (o *Orchestrator) switchProfile(ctx context.Context, oldClients []clientEntry, newProfile string, degraded chan<- string) ([]clientEntry, error) {
+func (o *Orchestrator) switchProfile(ctx context.Context, oldClients []clientEntry, newProfile string, degraded chan<- degradation) ([]clientEntry, error) {
 	cfg := o.cfg() // one snapshot for the whole diff (B119)
 	newMembers, ok := cfg.Profiles[newProfile]
 	if !ok {
@@ -890,7 +848,7 @@ func (o *Orchestrator) switchProfile(ctx context.Context, oldClients []clientEnt
 	keep := make(map[string]clientEntry, len(oldClients))
 	var removed []clientEntry
 	for _, c := range oldClients {
-		if newSet[c.name] {
+		if newSet[c.name] && watchesTheSame(c.spec, cfg.Clients[c.name]) {
 			keep[c.name] = c
 		} else {
 			removed = append(removed, c)
@@ -951,9 +909,9 @@ func (o *Orchestrator) switchProfile(ctx context.Context, oldClients []clientEnt
 			}
 			return kept, fmt.Errorf("start activator %q: %w", name, err)
 		}
-		ce := clientEntry{name: name, a: a, deg: deg}
+		ce := clientEntry{name: name, a: a, deg: deg, spec: cfg.Clients[name]}
 		out = append(out, ce)
-		go watchDeg(ce.name, ce.deg, degraded)
+		go watchDeg(ctx, ce.name, ce.deg, degraded)
 	}
 	return out, nil
 }
@@ -992,7 +950,7 @@ func (o *Orchestrator) restartClient(ctx context.Context, clients []clientEntry,
 	if err != nil {
 		return err
 	}
-	clients[idx] = clientEntry{name: name, a: a, deg: deg}
+	clients[idx] = clientEntry{name: name, a: a, deg: deg, spec: spec}
 	return nil
 }
 
@@ -1042,7 +1000,8 @@ func (o *Orchestrator) buildSingBoxActivator(jsonPath, profile string) activator
 			default:
 			}
 		},
-		EgressOwner: o.egressOwner,
+		OnRuleSetReloadFailure: o.noteRuleSetReloadFailure,
+		EgressOwner:            o.egressOwner,
 		OnEgressFailure: func(f process.EgressFailure) {
 			o.egressAlarm.note(f)
 			if o.egressFailureObserver != nil {
@@ -1085,15 +1044,28 @@ func (o *Orchestrator) shutdown(clients []clientEntry, singbox activator.Activat
 	rctx, rcancel := arbiterRestoreCtx()
 	o.restoreArbiterDisabled(rctx)
 	rcancel()
-	// sing-box first so traffic stops being routed into dying adapters.
+	// Tunnel sessions the pilot drives go down BEFORE sing-box (B264): their
+	// underlay (the VPN server handshake and keepalives) rides sing-box to a
+	// policy exit, and a session still up once the TUN is gone re-dials its
+	// server over the raw uplink — the real IP the policy exit hides.
+	early := shutdownBeforeSingBox(o.cfg(), clients)
+	for i := len(clients) - 1; i >= 0; i-- {
+		if early[i] {
+			o.stopActivator(clients[i].a)
+		}
+	}
+	// Then sing-box, so the remaining traffic stops being routed into dying
+	// adapters.
 	if singbox != nil {
 		if o.stopActivator(singbox) {
 			o.cleanupStoppedSingBoxTUN()
 		}
 	}
-	// Clients in reverse order of startup.
+	// The other clients in reverse order of startup.
 	for i := len(clients) - 1; i >= 0; i-- {
-		o.stopActivator(clients[i].a)
+		if !early[i] {
+			o.stopActivator(clients[i].a)
+		}
 	}
 	// Non-blocking like every other bus send: shutdown() runs on the
 	// <-runCtx.Done() teardown path, where the bus consumer (TUI drain in
@@ -1107,6 +1079,29 @@ func (o *Orchestrator) shutdown(clients []clientEntry, singbox activator.Activat
 
 func (o *Orchestrator) cleanupStoppedSingBoxTUN() {
 	cleanupTUN(context.Background(), o.resolveTUNInterface(), o.log, o.bus)
+}
+
+// shutdownBeforeSingBox marks the clients whose Stop ends a VPN session the
+// pilot itself holds: type=tunnel driven by the pilot (run_by=cli runs
+// disconnect_args, run_by=master ends the process). A run_by=user client's
+// Stop only ends the watch, and a proxy client's own upstream never rides the
+// TUN, so their order is left as it was.
+func shutdownBeforeSingBox(cfg *config.Config, clients []clientEntry) []bool {
+	early := make([]bool, len(clients))
+	if cfg == nil {
+		return early
+	}
+	for i, c := range clients {
+		spec, ok := cfg.Clients[c.name]
+		if !ok || spec.Type != config.TypeTunnel {
+			continue
+		}
+		switch spec.RunBy {
+		case config.RunByCLI, config.RunByMaster:
+			early[i] = true
+		}
+	}
+	return early
 }
 
 func (o *Orchestrator) stopActivator(a activator.Activator) bool {
@@ -1138,17 +1133,13 @@ func (o *Orchestrator) stopTimeout() time.Duration {
 }
 
 // emitDoctorFindings runs the injected doctor (if any) and pushes a
-// ConfigChecked event onto the bus. Best-effort: if the channel is full we
-// drop the snapshot — the UI will pick it up on the next [d] / profile switch.
+// ConfigChecked event onto the bus.
 func (o *Orchestrator) emitDoctorFindings(profile string) {
 	if o.doctorRun == nil {
 		return
 	}
 	findings := o.doctorRun(profile)
-	select {
-	case o.bus.Events <- events.Event{Kind: events.ConfigChecked, At: time.Now(), Findings: findings}:
-	default:
-	}
+	o.bus.Publish(events.Event{Kind: events.ConfigChecked, At: time.Now(), Findings: findings})
 }
 
 func (o *Orchestrator) emitTraceURL(ctx context.Context, profile, rawURL string) {
@@ -1162,11 +1153,7 @@ func (o *Orchestrator) emitTraceURL(ctx context.Context, profile, rawURL string)
 	}
 	logger.Forward(o.log, o.bus, level, events.SrcSupervisor, "",
 		fmt.Sprintf("trace url %q via %s finished with %d step(s)", result.URL, traceTargetLabel(result), len(result.Steps)))
-	select {
-	case o.bus.Events <- events.Event{Kind: events.TraceURLChecked, At: time.Now(), TraceURL: result}:
-	case <-ctx.Done():
-	default:
-	}
+	o.bus.Publish(events.Event{Kind: events.TraceURLChecked, At: time.Now(), TraceURL: result})
 }
 
 func traceTargetLabel(result events.TraceURLResult) string {
@@ -1179,11 +1166,26 @@ func traceTargetLabel(result events.TraceURLResult) string {
 	return "unknown"
 }
 
-func watchDeg(name string, ch <-chan struct{}, out chan<- string) {
-	<-ch
+// degradation is one closed degradation channel on its way to the main loop.
+// deg says whose: a name alone cannot tell a stopped activator from the one that
+// replaced it under the same name.
+type degradation struct {
+	name string
+	deg  <-chan struct{}
+}
+
+// watchDeg reports ch closing. The send waits for the main loop, which a
+// sing-box restart can hold for many seconds: nothing repeats this signal, so
+// dropping it would leave the client unwatched until the pilot restarts.
+func watchDeg(ctx context.Context, name string, ch <-chan struct{}, out chan<- degradation) {
 	select {
-	case out <- name:
-	default:
+	case <-ch:
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case out <- degradation{name: name, deg: ch}:
+	case <-ctx.Done():
 	}
 }
 

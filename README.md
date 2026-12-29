@@ -7,7 +7,7 @@
 Decide by domain, network, port or app which VPN carries the traffic.<br>
 Your VPN clients stay installed and keep their own sign-in.
 
-![Windows 10 and later](https://img.shields.io/badge/Windows-10%20and%20later-3b82f6?labelColor=16181d) ![Version 0.1.0, early](https://img.shields.io/badge/version-0.1.0%20early-d29922?labelColor=16181d) ![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f?labelColor=16181d)
+![Windows 10 and later](https://img.shields.io/badge/Windows-10%20and%20later-3b82f6?labelColor=16181d) ![Version 0.1.1, early](https://img.shields.io/badge/version-0.1.1%20early-d29922?labelColor=16181d) ![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f?labelColor=16181d)
 
 [Quick start](#quick-start) · [One file decides](#one-file-decides) · [Do you need it?](#do-you-need-it) · [Limits](#limits) · [User guide](USERGUIDE.md)
 
@@ -113,10 +113,10 @@ VPN Pilot is not a VPN provider: it includes no servers.
 
 ## Limits
 
-Version 0.1.0 is early. One person maintains it, without a support commitment.
+Version 0.1.1 is early. One person maintains it, without a support commitment.
 
 - **IPv4 only.** If another adapter provides IPv6, that traffic is outside the policy. VPN Pilot reports it but does not reroute it.
-- **Terminal interface.** Some hints and error messages are still in Russian.
+- **Terminal interface.** English or Russian; there is no graphical window.
 - **Unsigned binaries.** SmartScreen may warn about the files you build.
 - **Slow start under load.** On a heavily loaded machine, the first connection can take a minute or more.
 

@@ -96,6 +96,30 @@ func mustSecret(t *testing.T, st *Store, name string) string {
 	return v
 }
 
+func TestAttempt_PreserveConfirmedPendingOnPromotionFailure(t *testing.T) {
+	st := newTestStore(t, "")
+	if err := st.writeSecret(filePending, tNew); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveState(State{TryPendingNext: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Windows allows the backup read but prevents replacing the open file.
+	f, err := os.Open(st.path(filePassword))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gw := &gateway{valid: tNew, expired: true, onChange: "reject"}
+	res, _ := runAttempt(t, st, gw.script)
+	if !st.has(filePending) || mustSecret(t, st, filePending) != tNew {
+		t.Fatal("lost the confirmed pending password after promotion failed")
+	}
+	if res.ChangeSubmitted || !st.LoadState().TryPendingNext {
+		t.Fatal("another change was submitted or the confirmed password was deselected")
+	}
+}
+
 func TestAttempt_RotatesPasswordWhenTheGatewayRequiresIt(t *testing.T) {
 	st := newTestStore(t, "")
 	gw := &gateway{valid: tOld, expired: true}

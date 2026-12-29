@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -63,6 +64,13 @@ const (
 	// failures" tally before it ages out. The tally feeds the Connections-tab
 	// panel and the Dashboard egress-health line via EgressFailureChecked.
 	egressFailureWindow = 10 * time.Minute
+
+	// maxEgressFailureHosts bounds that tally: names are chosen by whoever asks,
+	// so a resolver storm could otherwise grow it for the whole window.
+	maxEgressFailureHosts = 512
+
+	// snapshotMinInterval is the shortest pause between two snapshots of one tally.
+	snapshotMinInterval = 500 * time.Millisecond
 )
 
 type logFilterAction int
@@ -89,6 +97,7 @@ type logFilterContext struct {
 	onUnderlayFlowFailure func(client string, uptimeSec int64, at time.Time)
 	onEgressFailure       func(EgressFailure)
 	proxyActivityByID     map[string]proxyActivity
+	wakeIn                func(time.Duration) // calls sendPending later; nil without a pipeline
 }
 
 // noteUpstreamReject forwards one attributed rejection to the correlation sink
@@ -109,9 +118,76 @@ func (ctx *logFilterContext) noteUnderlayFlowFailure(client string, uptimeSec in
 	ctx.onUnderlayFlowFailure(client, uptimeSec, at)
 }
 
+// ruleSetReloadFailRe matches sing-box's report that a changed local rule-set
+// file could not be opened. Parse errors are left out on purpose: re-reading
+// the same bytes would fail the same way.
+var ruleSetReloadFailRe = regexp.MustCompile(`router: reload rule-set (\S+): open `)
+
+// ruleSetReloadFailureFilter observes that line; it is still forwarded.
+type ruleSetReloadFailureFilter struct{ report func(tag string) }
+
+func (f ruleSetReloadFailureFilter) Handle(ctx *logFilterContext, msg string, _ time.Time) logFilterAction {
+	if f.report != nil && ctx.source == events.SrcSingBox {
+		if m := ruleSetReloadFailRe.FindStringSubmatch(ansiSGRRe.ReplaceAllString(msg, "")); m != nil {
+			f.report(m[1])
+		}
+	}
+	return logFilterContinue
+}
+
+func (f ruleSetReloadFailureFilter) Flush(*logFilterContext, time.Time) {}
+
+// pendingSender is a filter that may hold back a snapshot for a moment.
+type pendingSender interface {
+	sendPending(ctx *logFilterContext, now time.Time, final bool)
+}
+
+// snapshotPacer publishes a tally's snapshots at a bounded rate. An outage brings
+// hundreds of failure lines a second; copying the whole tally for each cost ~5 ms
+// at 1000 hosts and crowded the queue the other events share. The first change
+// goes out at once, later ones are folded into one snapshot per interval.
+type snapshotPacer struct {
+	last    time.Time
+	pending bool
+}
+
+func (p *snapshotPacer) changed(ctx *logFilterContext, now time.Time, build func() events.Event) {
+	p.pending = true
+	p.send(ctx, now, false, build)
+}
+
+// send publishes the pending snapshot, if any and if due; final ignores the
+// interval. What could not go out stays pending and is tried again by the timer,
+// so the last lines before a silence are not lost.
+func (p *snapshotPacer) send(ctx *logFilterContext, now time.Time, final bool, build func() events.Event) {
+	if !p.pending || ctx == nil || ctx.bus == nil {
+		return
+	}
+	wait := snapshotMinInterval
+	if since := now.Sub(p.last); final || p.last.IsZero() || since < 0 || since >= snapshotMinInterval {
+		p.last = now
+		if len(ctx.bus.Events) < cap(ctx.bus.Events) { // do not build one for a full queue
+			select {
+			case ctx.bus.Events <- build():
+				p.pending = false
+				return
+			default:
+			}
+		}
+	} else {
+		wait -= since
+	}
+	if ctx.wakeIn != nil {
+		ctx.wakeIn(wait)
+	}
+}
+
 type logFilterPipeline struct {
+	mu      sync.Mutex // the pipe reader against the wake timer
 	ctx     logFilterContext
 	filters []logFilter
+	armed   bool
+	closed  bool
 }
 
 func newLogFilterPipeline(
@@ -121,7 +197,7 @@ func newLogFilterPipeline(
 	stopping func() bool,
 	emitRuntimeAlert func(time.Time, events.ConfigFinding),
 ) *logFilterPipeline {
-	return &logFilterPipeline{
+	p := &logFilterPipeline{
 		ctx: logFilterContext{
 			log:                   log,
 			bus:                   bus,
@@ -136,6 +212,7 @@ func newLogFilterPipeline(
 		},
 		filters: []logFilter{
 			shutdownDNSCancelFilter{stopping: stopping},
+			ruleSetReloadFailureFilter{report: spec.OnRuleSetReloadFailure},
 			newPacketLogFilter(spec.PacketLogPolicy),
 			// B87 — drop client-side RST log spam BEFORE the DNS / proxy-failure
 			// filters get a chance to look at it. These lines never carry
@@ -183,9 +260,38 @@ func newLogFilterPipeline(
 			newMalformedInboundLogFilter(spec.ResolvePeerProcess),
 		},
 	}
+	p.ctx.wakeIn = p.wakeIn
+	return p
+}
+
+// wakeIn runs with mu held, from a filter. One timer serves all filters: whoever
+// is not due yet when it fires asks again.
+func (p *logFilterPipeline) wakeIn(d time.Duration) {
+	if p.armed || p.closed {
+		return
+	}
+	p.armed = true
+	time.AfterFunc(d, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.armed = false
+		if !p.closed {
+			p.sendPending(time.Now(), false)
+		}
+	})
+}
+
+func (p *logFilterPipeline) sendPending(now time.Time, final bool) {
+	for _, filter := range p.filters {
+		if s, ok := filter.(pendingSender); ok {
+			s.sendPending(&p.ctx, now, final)
+		}
+	}
 }
 
 func (p *logFilterPipeline) Handle(msg string, lvl events.Level, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for _, filter := range p.filters {
 		switch filter.Handle(&p.ctx, msg, now) {
 		case logFilterDrop:
@@ -198,10 +304,15 @@ func (p *logFilterPipeline) Handle(msg string, lvl events.Level, now time.Time) 
 	p.forward(msg, lvl)
 }
 
+// Flush ends the pipeline: the pipe was closed, no line follows.
 func (p *logFilterPipeline) Flush(now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed = true
 	for _, filter := range p.filters {
 		filter.Flush(&p.ctx, now)
 	}
+	p.sendPending(now, true)
 }
 
 func (p *logFilterPipeline) forward(msg string, lvl events.Level) {
@@ -914,6 +1025,7 @@ type egressFailureTallyLogFilter struct {
 	proxyClientsByPort map[int]string
 	owner              func(host string, dnsName bool) EgressOwner
 	tally              map[string]*egressFailureEntry
+	pacer              snapshotPacer
 }
 
 type egressFailureEntry struct {
@@ -942,7 +1054,7 @@ func (f *egressFailureTallyLogFilter) Handle(ctx *logFilterContext, msg string, 
 	if host, cause, via, ok := f.parse(ctx.source, msg); ok {
 		cause, via, scoped := f.attribute(host, cause, via)
 		f.record(host, cause, via, scoped, now)
-		f.emitSnapshot(ctx, now)
+		f.pacer.changed(ctx, now, func() events.Event { return f.event(now) })
 		if ctx.onEgressFailure != nil {
 			ctx.onEgressFailure(EgressFailure{Host: host, Cause: cause, Via: via, DNSName: egressHostIsName(host), At: now})
 		}
@@ -953,8 +1065,12 @@ func (f *egressFailureTallyLogFilter) Handle(ctx *logFilterContext, msg string, 
 
 func (f *egressFailureTallyLogFilter) Flush(ctx *logFilterContext, now time.Time) {
 	if f.prune(now) {
-		f.emitSnapshot(ctx, now)
+		f.pacer.pending = true
 	}
+}
+
+func (f *egressFailureTallyLogFilter) sendPending(ctx *logFilterContext, now time.Time, final bool) {
+	f.pacer.send(ctx, now, final, func() events.Event { return f.event(now) })
 }
 
 // parse extracts (host, cause, via) from the two recognisable egress-failure
@@ -1057,6 +1173,9 @@ func (f *egressFailureTallyLogFilter) record(host, cause, via string, scoped boo
 	}
 	e := f.tally[host]
 	if e == nil {
+		if len(f.tally) >= maxEgressFailureHosts {
+			f.dropOldest()
+		}
 		e = &egressFailureEntry{host: host, first: now}
 		f.tally[host] = e
 	}
@@ -1065,6 +1184,19 @@ func (f *egressFailureTallyLogFilter) record(host, cause, via string, scoped boo
 	e.via = via
 	e.scoped = scoped
 	e.last = now
+}
+
+// dropOldest forgets the host that has not failed for the longest time.
+func (f *egressFailureTallyLogFilter) dropOldest() {
+	var oldest *egressFailureEntry
+	for _, e := range f.tally {
+		if oldest == nil || e.last.Before(oldest.last) {
+			oldest = e
+		}
+	}
+	if oldest != nil {
+		delete(f.tally, oldest.host)
+	}
 }
 
 func (f *egressFailureTallyLogFilter) prune(now time.Time) bool {
@@ -1096,16 +1228,8 @@ func (f *egressFailureTallyLogFilter) snapshot(now time.Time) []events.EgressFai
 	return out
 }
 
-func (f *egressFailureTallyLogFilter) emitSnapshot(ctx *logFilterContext, now time.Time) {
-	if ctx == nil || ctx.bus == nil {
-		return
-	}
-	// Non-blocking: dropping a snapshot under a full bus is harmless — the next
-	// occurrence (or the Flush tick) re-publishes the current tally.
-	select {
-	case ctx.bus.Events <- events.Event{Kind: events.EgressFailureChecked, At: now, EgressFailures: f.snapshot(now)}:
-	default:
-	}
+func (f *egressFailureTallyLogFilter) event(now time.Time) events.Event {
+	return events.Event{Kind: events.EgressFailureChecked, At: now, EgressFailures: f.snapshot(now)}
 }
 
 // dnsExchangeFailedRe captures the resolved hostname and the failure reason from
@@ -1190,6 +1314,7 @@ type malformedInboundLogFilter struct {
 	tally map[string]*handshakeTally
 	// resolve attributes the loopback connector to a process; nil = no lookup.
 	resolve peerProcessResolver
+	pacer   snapshotPacer
 }
 
 type malformedInboundBucket struct {
@@ -1230,7 +1355,7 @@ func (f *malformedInboundLogFilter) Handle(ctx *logFilterContext, msg string, no
 	// below, so the count is accurate) and publish a fresh snapshot for the
 	// "Proxy handshake errors" panel.
 	f.recordHandshake(proto, tag, peer, label, now)
-	f.emitHandshakeSnapshot(ctx, now)
+	f.pacer.changed(ctx, now, func() events.Event { return f.event(now) })
 
 	key := tag + "\x00" + label
 	b := f.buckets[key]
@@ -1260,11 +1385,14 @@ func (f *malformedInboundLogFilter) Flush(ctx *logFilterContext, now time.Time) 
 	for _, b := range f.buckets {
 		f.flush(ctx, b, now)
 	}
-	// Age out stale handshake sources so the panel reflects only the recent
-	// window even when no new mismatches arrive; re-publish if anything changed.
+	// The last snapshot of this process must not list sources outside the window.
 	if f.pruneTally(now) {
-		f.emitHandshakeSnapshot(ctx, now)
+		f.pacer.pending = true
 	}
+}
+
+func (f *malformedInboundLogFilter) sendPending(ctx *logFilterContext, now time.Time, final bool) {
+	f.pacer.send(ctx, now, final, func() events.Event { return f.event(now) })
 }
 
 func (f *malformedInboundLogFilter) recordHandshake(proto, tag, peer, label string, now time.Time) {
@@ -1338,16 +1466,8 @@ func (f *malformedInboundLogFilter) handshakeSnapshot(now time.Time) []events.Pr
 	return out
 }
 
-func (f *malformedInboundLogFilter) emitHandshakeSnapshot(ctx *logFilterContext, now time.Time) {
-	if ctx == nil || ctx.bus == nil {
-		return
-	}
-	// Non-blocking: dropping a snapshot under a full bus is harmless — the next
-	// occurrence (or the Flush tick) re-publishes the current tally.
-	select {
-	case ctx.bus.Events <- events.Event{Kind: events.ProxyHandshakeChecked, At: now, HandshakeMismatches: f.handshakeSnapshot(now)}:
-	default:
-	}
+func (f *malformedInboundLogFilter) event(now time.Time) events.Event {
+	return events.Event{Kind: events.ProxyHandshakeChecked, At: now, HandshakeMismatches: f.handshakeSnapshot(now)}
 }
 
 func (f *malformedInboundLogFilter) flush(ctx *logFilterContext, b *malformedInboundBucket, at time.Time) {
@@ -1938,13 +2058,13 @@ func (f *socks5UpstreamRejectLogFilter) maybeClearStaleAlerts(ctx *logFilterCont
 
 func (f *socks5UpstreamRejectLogFilter) prune(in []time.Time, now time.Time) []time.Time {
 	cut := now.Add(-socks5UpstreamRejectWindow)
-	out := in[:0]
-	for _, t := range in {
-		if t.After(cut) {
-			out = append(out, t)
-		}
+	// Appended in time order, so only the expired head has to be looked at: under
+	// a burst this runs for every line over a window of tens of thousands.
+	i := 0
+	for i < len(in) && !in[i].After(cut) {
+		i++
 	}
-	return out
+	return in[i:]
 }
 
 // underlayDialFailureRe matches any failed dial to a loopback port — the

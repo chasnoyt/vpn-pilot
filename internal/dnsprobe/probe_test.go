@@ -14,7 +14,7 @@ func TestCommandShape(t *testing.T) {
 	for _, want := range []string{
 		"UdpClient",               // package consumers' stubs match on this
 		"ReceiveTimeout=2000",     // timeout in ms
-		"'192.0.2.53',53",       // target
+		"'192.0.2.53',53",         // target
 		"0x12,0x34,0x01,0x00",     // RFC 1035 header start (id + RD flag)
 		"$r.Length -ge 12",        // reply must include the DNS header
 		"if($ok){'ok'}else{'no'}", // contract consumed by Answered

@@ -84,8 +84,8 @@ func TestFormatLoaderProgressLine_EmptyReturnsBlank(t *testing.T) {
 	}
 }
 
-func TestRenderLoaderCardWithProgress_RendersLine(t *testing.T) {
-	out := renderLoaderCardWithProgress(96, loaderVariantPlaneEngines, loaderPhaseStartup, "*", "office", "router: rules summary loaded")
+func TestRenderLoaderCard_RendersProgressLine(t *testing.T) {
+	out := renderLoaderCard(96, loaderPhaseStartup, "*", "office", "router: rules summary loaded")
 	if !strings.Contains(out, "router: rules summary loaded") {
 		t.Fatalf("loader card should embed the progress message verbatim; got:\n%s", out)
 	}
@@ -94,11 +94,17 @@ func TestRenderLoaderCardWithProgress_RendersLine(t *testing.T) {
 	}
 }
 
-func TestRenderLoaderCardWithProgress_EmptySkipsRow(t *testing.T) {
-	withProgress := renderLoaderCardWithProgress(96, loaderVariantPlaneEngines, loaderPhaseStartup, "*", "office", "")
-	plain := renderLoaderCard(96, loaderVariantPlaneEngines, loaderPhaseStartup, "*", "office")
-	if withProgress != plain {
-		t.Fatalf("empty progress should render identically to no-progress card.\nwithProgress:\n%s\nplain:\n%s", withProgress, plain)
+func TestRenderLoaderCard_EmptyProgressSkipsRow(t *testing.T) {
+	out := renderLoaderCard(96, loaderPhaseStartup, "*", "office", "")
+	if strings.Contains(out, "> ") {
+		t.Fatalf("empty progress must not add a row; got:\n%s", out)
+	}
+}
+
+func TestRenderLoaderCard_EnginesFollowTheSpinner(t *testing.T) {
+	out := renderLoaderCard(96, loaderPhaseStartup, "*", "office", "")
+	if !strings.Contains(out, "----*--(_)--*----") || !strings.Contains(out, "VPN PILOT") {
+		t.Fatalf("plane art should draw the spinner frame as its engines; got:\n%s", out)
 	}
 }
 

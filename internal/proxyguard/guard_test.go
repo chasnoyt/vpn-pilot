@@ -570,6 +570,20 @@ func TestRedirectSystemProxy(t *testing.T) {
 		return g, &written, &notified
 	}
 
+	t.Run("preserves external per-protocol settings", func(t *testing.T) {
+		for _, server := range []string{
+			"http=localhost:8080;https=proxy.example:8080",
+			"http=proxy.example:8080;https=http://localhost:8080",
+		} {
+			g, written, notified := newGuard(server, nil)
+			g.SetPilotProxy("localhost:3067")
+			g.Acquire(t.Context(), []string{"*.corp.example"})
+			if *written != server || *notified != 0 {
+				t.Errorf("mixed proxy %q was rewritten to %q", server, *written)
+			}
+		}
+	})
+
 	t.Run("repoints a proxy aimed outside the pilot", func(t *testing.T) {
 		g, written, notified := newGuard("127.0.0.1:3167", nil)
 		g.SetPilotProxy("127.0.0.1:3067")

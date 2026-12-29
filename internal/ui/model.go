@@ -11,12 +11,14 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"singbox-watchdog/internal/buildinfo"
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/configset"
 	"singbox-watchdog/internal/discover"
 	"singbox-watchdog/internal/events"
+	"singbox-watchdog/internal/i18n"
 	"singbox-watchdog/internal/probe"
 	"singbox-watchdog/internal/routediag"
 	"singbox-watchdog/internal/routingmaster"
@@ -133,7 +135,9 @@ type model struct {
 	// stateSeq is the last events.StateBoard Seq applied per state key
 	// (B124); it makes the board snapshot and bus.Events copies of one
 	// transition idempotent and order-safe.
-	stateSeq                 map[string]uint64
+	stateSeq map[string]uint64
+	// reloadPending: a saved config still waits for room in the command queue.
+	reloadPending            bool
 	actionsEmpty             bool
 	systemClients            []systemClientRow
 	systemClientsAt          time.Time
@@ -152,12 +156,13 @@ type model struct {
 	lastKeyAt                time.Time
 
 	// Interaction.
-	focusIdx        int
-	activeTab       dashboardTab
-	flowFocus       int
-	flowDepth       int
-	dashboardDetail bool
-	bodyScroll      int
+	focusIdx             int
+	activeTab            dashboardTab
+	flowFocus            int
+	flowDepth            int
+	dashboardDetail      bool
+	clientActionExpanded bool
+	bodyScroll           int
 	// attentionActive routes up/down/enter to the Dashboard "Actions needed"
 	// list instead of the stack cards; attentionIdx is the selected row in
 	// that list. Toggled by [a]; cleared on tab switch (resetFlow) and after
@@ -445,13 +450,13 @@ func (m model) updateCore(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// DoneMsg from wizard — handle regardless of whether wizard is still set
 	// (it returned the msg so we clear it here).
 	if done, ok := msg.(wizard.DoneMsg); ok {
-		return m.handleWizardDone(done), nil
+		return m.handleWizardDone(done)
 	}
 	if done, ok := msg.(routingmaster.DoneMsg); ok {
-		return m.handleRoutingMasterDone(done), nil
+		return m.handleRoutingMasterDone(done)
 	}
 	if done, ok := msg.(splitTunnelDoneMsg); ok {
-		return m.handleSplitTunnelDone(done), nil
+		return m.handleSplitTunnelDone(done)
 	}
 	if done, ok := msg.(firstStartDoneMsg); ok {
 		return m.handleFirstStartDone(done)
@@ -654,6 +659,9 @@ func (m model) applyBackgroundMsg(msg tea.Msg) (model, tea.Cmd, bool) {
 	case sysProxyActionMsg:
 		nm, cmd := m.applySysProxyActionMsg(t)
 		return nm, cmd, true
+	case reloadRetryMsg:
+		cmd := m.retryReload()
+		return m, cmd, true
 	}
 	return m, nil, false
 }
@@ -795,6 +803,7 @@ func dashboardTabPerfName(tab dashboardTab) string {
 }
 
 func (m model) handleTick(now time.Time) (tea.Model, tea.Cmd) {
+	m.expireFailurePanels(now)
 	cmds := []tea.Cmd{tickEvery(time.Second)}
 	if m.exiting || m.configPicker != nil || (m.isLoading() && m.firstStart == nil) ||
 		(!m.startedAt.IsZero() && now.Before(m.startedAt.Add(startupSnapshotDelay))) {
@@ -947,18 +956,7 @@ func (m *model) maybeAutoAddDiscoveredClients(snapshot systemClientDiscoverySnap
 		msg += " backup=" + backupPath
 	}
 	m.appendLog(events.LogEntry{At: time.Now(), Level: events.LvlInfo, Source: events.SrcUI, Msg: msg})
-	select {
-	case m.cmds <- events.CmdReloadProfile{Config: m.cfg.Clone()}:
-		m.startupPhase = loaderPhaseStartup
-	default:
-		m.appendLog(events.LogEntry{
-			At:     time.Now(),
-			Level:  events.LvlWarn,
-			Source: events.SrcUI,
-			Msg:    "runtime discovery auto-add saved config; orchestrator command queue is full",
-		})
-	}
-	return nil
+	return m.requestReload()
 }
 
 func (m *model) maybeSuggestAccessGroups(snapshot systemClientDiscoverySnapshot) {
@@ -1169,7 +1167,7 @@ func spinnerRestartCmd(m *model, prevActive bool) tea.Cmd {
 // asked for it — push a shutdown command so errgroup unwinds and the user can
 // relaunch with the new config. Intentionally no hot-reload: too many
 // orchestrator edge-cases for C4.
-func (m model) handleWizardDone(done wizard.DoneMsg) model {
+func (m model) handleWizardDone(done wizard.DoneMsg) (model, tea.Cmd) {
 	// B119: the wizard edited a Clone of m.cfg; adopt it only on save, so a
 	// cancelled or half-typed edit never reaches the working copy.
 	if done.Saved && m.wizard != nil {
@@ -1188,18 +1186,12 @@ func (m model) handleWizardDone(done wizard.DoneMsg) model {
 		})
 	}
 	if done.RestartRequested {
-		m.exiting = true
-		m.startupPhase = loaderPhaseShutdown
-		m.spinnerActive = true
-		select {
-		case m.cmds <- events.CmdShutdown{}:
-		default:
-		}
+		return m.requestShutdown()
 	}
-	return m
+	return m, nil
 }
 
-func (m model) handleRoutingMasterDone(done routingmaster.DoneMsg) model {
+func (m model) handleRoutingMasterDone(done routingmaster.DoneMsg) (model, tea.Cmd) {
 	// B119: adopt the editor's Clone only after a successful save.
 	if done.Saved && m.routingMaster != nil {
 		if saved := m.routingMaster.Config(); saved != nil {
@@ -1208,6 +1200,7 @@ func (m model) handleRoutingMasterDone(done routingmaster.DoneMsg) model {
 		}
 	}
 	m.routingMaster = nil
+	var cmd tea.Cmd
 	if done.Saved {
 		msg := "routing policy saved; reloading active profile"
 		if done.BackupPath != "" {
@@ -1219,27 +1212,16 @@ func (m model) handleRoutingMasterDone(done routingmaster.DoneMsg) model {
 			Source: events.SrcUI,
 			Msg:    msg,
 		})
-		select {
-		case m.cmds <- events.CmdReloadProfile{Config: m.cfg.Clone()}:
-			m.startupPhase = loaderPhaseStartup
-			m.spinnerActive = true
-		default:
-			m.appendLog(events.LogEntry{
-				At:     time.Now(),
-				Level:  events.LvlWarn,
-				Source: events.SrcUI,
-				Msg:    "routing policy saved; orchestrator command queue is full",
-			})
-		}
+		cmd = m.requestReload()
 	}
-	return m
+	return m, cmd
 }
 
-func (m model) handleSplitTunnelDone(done splitTunnelDoneMsg) model {
+func (m model) handleSplitTunnelDone(done splitTunnelDoneMsg) (model, tea.Cmd) {
 	editor := m.splitTunnel
 	m.splitTunnel = nil
 	if !done.Saved {
-		return m
+		return m, nil
 	}
 	// B119: adopt the editor's Clone only after a successful save.
 	if editor != nil && editor.cfg != nil {
@@ -1256,19 +1238,8 @@ func (m model) handleSplitTunnelDone(done splitTunnelDoneMsg) model {
 		Source: events.SrcUI,
 		Msg:    msg,
 	})
-	select {
-	case m.cmds <- events.CmdReloadProfile{Config: m.cfg.Clone()}:
-		m.startupPhase = loaderPhaseStartup
-		m.spinnerActive = true
-	default:
-		m.appendLog(events.LogEntry{
-			At:     time.Now(),
-			Level:  events.LvlWarn,
-			Source: events.SrcUI,
-			Msg:    "split-tunnel outbounds saved; orchestrator command queue is full",
-		})
-	}
-	return m
+	cmd := m.requestReload()
+	return m, cmd
 }
 
 // handleConfigPickerDone closes the startup menu and hands the choice to the
@@ -1279,18 +1250,7 @@ func (m model) handleSplitTunnelDone(done splitTunnelDoneMsg) model {
 func (m model) handleConfigPickerDone(done configPickerDoneMsg) (model, tea.Cmd) {
 	m.configPicker = nil
 	if done.Quit {
-		if m.exiting {
-			return m, nil
-		}
-		m.exiting = true
-		m.startupPhase = loaderPhaseShutdown
-		m.spinnerActive = true
-		select {
-		case m.cmds <- events.CmdShutdown{}:
-			return m, m.singboxSpinner.Tick
-		default:
-			return m, tea.Quit
-		}
+		return m.requestShutdown()
 	}
 	m.startupPhase = loaderPhaseStartup
 	m.spinnerActive = true
@@ -1305,26 +1265,18 @@ func (m model) handleConfigPickerDone(done configPickerDoneMsg) (model, tea.Cmd)
 func (m model) handleFirstStartDone(done firstStartDoneMsg) (model, tea.Cmd) {
 	m.firstStart = nil
 	if done.Quit {
-		if m.exiting {
-			return m, nil
-		}
-		m.exiting = true
-		m.startupPhase = loaderPhaseShutdown
-		m.spinnerActive = true
-		select {
-		case m.cmds <- events.CmdShutdown{}:
-			return m, m.singboxSpinner.Tick
-		default:
-			return m, tea.Quit
-		}
+		return m.requestShutdown()
 	}
 	m.startupPhase = loaderPhaseFirstStartInit
 	m.spinnerActive = true
 	select {
 	case m.cmds <- events.CmdContinueFirstStart{SelectedClients: done.SelectedClients}:
+		return m, m.singboxSpinner.Tick
 	default:
+		// The supervisor waits for this answer and nothing else; see
+		// handleConfigPickerDone.
+		return m, tea.Quit
 	}
-	return m, m.singboxSpinner.Tick
 }
 
 func (m model) handleKey(msg tea.KeyMsg) (model, tea.Cmd) {
@@ -1451,37 +1403,17 @@ func (m model) handleKey(msg tea.KeyMsg) (model, tea.Cmd) {
 	}
 	switch keyIntent(msg, m.popup != nil) {
 	case intentQuit:
-		if m.exiting {
-			return m, nil
-		}
-		m.exiting = true
-		m.startupPhase = loaderPhaseShutdown
-		m.spinnerActive = true
-		select {
-		case m.cmds <- events.CmdShutdown{}:
-			return m, m.singboxSpinner.Tick
-		default:
-			return m, tea.Quit
-		}
+		return m.requestShutdown()
 	case intentRestart:
-		select {
-		case m.cmds <- events.CmdRestart{}:
-		default:
-		}
+		m.sendCommand(events.CmdRestart{}, "restart sing-box")
 	case intentClear:
 		m.clearLogs()
 	case intentRestartFocused:
 		if name, ok := m.restartTarget(); ok {
-			select {
-			case m.cmds <- events.CmdRestartClient{Name: name}:
-			default:
-			}
+			m.sendCommand(events.CmdRestartClient{Name: name}, "restart "+name)
 		}
 	case intentRunDoctor:
-		select {
-		case m.cmds <- events.CmdRunDoctor{}:
-		default:
-		}
+		m.sendCommand(events.CmdRunDoctor{}, "config checks")
 	case intentOpenWizard:
 		if m.cfg != nil && m.cfgPath != "" && m.popup == nil {
 			// B119: sub-editors work on a Clone and are adopted on save only.
@@ -1544,9 +1476,8 @@ func (m model) handleKey(msg tea.KeyMsg) (model, tea.Cmd) {
 	case intentPopupSelect:
 		if m.popup != nil {
 			if chosen := m.popup.current(); chosen != "" && chosen != m.activeProfile {
-				select {
-				case m.cmds <- events.CmdSwitchProfile{Name: chosen}:
-				default:
+				if !m.sendCommand(events.CmdSwitchProfile{Name: chosen}, fmt.Sprintf("switch to profile %q", chosen)) {
+					return m, nil // keep the popup: Enter repeats the choice
 				}
 			}
 			m.popup = nil
@@ -1682,9 +1613,7 @@ func (m *model) applyEvent(e events.Event) {
 	defer m.invalidateDerived()
 	if e.Kind == events.ProfileSwitched && e.Profile != "" {
 		m.switchProfile(e.Profile)
-		if m.state == events.Running {
-			m.startupPhase = loaderPhaseRunning
-		}
+		m.endReloadLoader()
 		return
 	}
 	if e.Kind == events.ConfigApplied {
@@ -1701,6 +1630,8 @@ func (m *model) applyEvent(e events.Event) {
 		if e.ConfigPath != "" {
 			m.cfgPath = e.ConfigPath
 		}
+		m.reloadPending = false // the supervisor's config is ours now
+		m.endReloadLoader()
 		return
 	}
 	if e.Kind == events.ConfigChecked {
@@ -1745,6 +1676,9 @@ func (m *model) applyEvent(e events.Event) {
 		return
 	}
 	if e.Kind == events.RuntimeAlert {
+		if m.alertSettled(e) {
+			return
+		}
 		m.noteRuntimeStabilization(e.RuntimeAlert, e.At)
 		m.addRuntimeAlert(e.RuntimeAlert)
 		return
@@ -1760,10 +1694,10 @@ func (m *model) applyEvent(e events.Event) {
 			m.configErrCategory = ""
 			m.configErrDetail = nil
 			m.setConfigErrorStartupAlert("")
-			m.runtimeAlerts = nil
+			m.dropRuntimeAlerts(alertEndsWithSingBox)
 		case events.Starting, events.Restarting:
 			m.startupPhase = loaderPhaseStartup
-			m.runtimeAlerts = nil
+			m.dropRuntimeAlerts(alertEndsWithSingBox)
 		case events.Exited, events.Frozen, events.ConfigError, events.Shutdown:
 			m.pid = 0
 			m.startedAt = time.Time{}
@@ -1798,12 +1732,21 @@ func (m *model) applyEvent(e events.Event) {
 		m.noteClientStabilization(e)
 	}
 	if e.Kind == events.Running {
-		m.clearRuntimeAlertsForClient(e.Client, "proxy_down")
-		m.clearRuntimeAlertsForClient(e.Client, "proxy_transport")
-		m.clearRuntimeAlertsForClient(e.Client, "needs_user")
+		m.dropRuntimeAlerts(func(f events.ConfigFinding) bool {
+			return strings.EqualFold(strings.TrimSpace(f.Client), e.Client) && alertEndsWithClientStart(f)
+		})
 	}
 	m.clientState[e.Client] = clientState{kind: e.Kind, at: e.At}
 	m.spinnerActive = m.shouldAnimateStack()
+}
+
+// endReloadLoader takes down the loading screen a reload request put up, once the
+// supervisor has answered. A rejected or unchanged reload does not touch sing-box,
+// so no Running event follows to do it; a start still under way keeps the screen.
+func (m *model) endReloadLoader() {
+	if m.startupPhase == loaderPhaseStartup && m.state != events.Starting && m.state != events.Restarting {
+		m.startupPhase = loaderPhaseRunning
+	}
 }
 
 // configErrorStartupAlertTitle is the stable Title used to identify the
@@ -1975,22 +1918,6 @@ func (m *model) clearRuntimeAlert(f events.ConfigFinding) {
 	m.runtimeAlerts = next
 }
 
-func (m *model) clearRuntimeAlertsForClient(client, fieldContains string) {
-	client = strings.TrimSpace(client)
-	if client == "" || len(m.runtimeAlerts) == 0 {
-		return
-	}
-	fieldContains = strings.ToLower(strings.TrimSpace(fieldContains))
-	next := m.runtimeAlerts[:0]
-	for _, alert := range m.runtimeAlerts {
-		if strings.EqualFold(strings.TrimSpace(alert.Client), client) && (fieldContains == "" || strings.Contains(strings.ToLower(alert.Field), fieldContains)) {
-			continue
-		}
-		next = append(next, alert)
-	}
-	m.runtimeAlerts = next
-}
-
 func runtimeAlertKey(f events.ConfigFinding) string {
 	field := strings.ToLower(strings.TrimSpace(f.Field))
 	client := strings.ToLower(strings.TrimSpace(f.Client))
@@ -2049,8 +1976,17 @@ func (m *model) switchProfile(name string) {
 		return
 	}
 	defer m.invalidateDerived()
+	left := make(map[string]bool, len(m.clients))
+	for _, r := range m.clients {
+		left[strings.ToLower(r.Name)] = true
+	}
+	for _, r := range rows {
+		delete(left, strings.ToLower(r.Name))
+	}
+	m.dropRuntimeAlerts(func(f events.ConfigFinding) bool { return left[strings.ToLower(strings.TrimSpace(f.Client))] })
 	m.activeProfile = name
 	m.clients = rows
+	m.clientActionExpanded = false
 	// Prune clientState entries for clients no longer in the active profile.
 	keep := make(map[string]bool, len(rows))
 	for _, r := range rows {
@@ -2296,7 +2232,7 @@ func (m model) renderString() (out string) {
 		w = defaultWidth
 	}
 	if m.exiting {
-		return renderLoaderScreenWithProgress(w, m.height, chooseLoaderVariant(loaderPhaseShutdown), loaderPhaseShutdown, m.singboxSpinner.View(), m.activeProfile, nil, m.lastProgressMsg())
+		return renderLoaderScreenWithProgress(w, m.height, loaderPhaseShutdown, m.singboxSpinner.View(), m.activeProfile, nil, m.lastProgressMsg())
 	}
 	if m.wizard != nil {
 		return m.wizard.RenderString()
@@ -2317,7 +2253,7 @@ func (m model) renderString() (out string) {
 		return m.firstStart.renderString(w, m.height, m.startupAlerts, m.singboxSpinner.View())
 	}
 	if m.isLoading() {
-		return renderLoaderScreenWithProgress(w, m.height, chooseLoaderVariant(m.startupPhase), m.startupPhase, m.singboxSpinner.View(), m.activeProfile, m.startupAlerts, m.lastProgressMsg())
+		return renderLoaderScreenWithProgress(w, m.height, m.startupPhase, m.singboxSpinner.View(), m.activeProfile, m.startupAlerts, m.lastProgressMsg())
 	}
 	header := m.renderHeader(w)
 	tabs := m.renderTabBar(w)
@@ -2758,8 +2694,9 @@ func (m model) renderNoClientsHint(width int) string {
 	if path == "" {
 		path = "config.yaml"
 	}
-	line1 := "Клиенты не объявлены — sing-box пока единственный владелец маршрутизации."
-	line2 := fmt.Sprintf("Отредактируй %s, [r] Routing Master для маршрутов или [w] Advanced Wizard.", path)
+	line1 := i18n.Text("Клиенты не объявлены — sing-box пока единственный владелец маршрутизации.", "No clients configured. sing-box is the only routing owner.")
+	line2 := fmt.Sprintf(i18n.Text("Отредактируй %s, [r] Routing Master для маршрутов или [w] Advanced Wizard.",
+		"Edit %s, open Routing Master [r] to set up routes, or open Advanced Wizard [w]."), path)
 	body := line1 + "\n" + dimStyle.Render(line2)
 	if width < 60 {
 		return body
@@ -3013,10 +2950,17 @@ func (m model) renderSingBoxInspector(width int) string {
 	return boxed(" Client inspector ", strings.Join(lines, "\n"), borderDim, width)
 }
 
+const clientInspectorSignalWidth = 18
+
 func (m model) renderClientInspector(c ClientRow, width int) string {
+	lines, _ := m.clientInspectorBody(c, width)
+	return boxed(" Client inspector ", strings.Join(lines, "\n"), borderDim, width)
+}
+
+func (m model) clientInspectorBody(c ClientRow, width int) (lines []string, actionEnd int) {
 	st := m.clientState[c.Name]
 	_, label := clientStateStyle(st.kind)
-	lines := []string{
+	lines = []string{
 		clientNameStyle(c.Color).Render(c.Name) + "  " + label,
 		"",
 		detailFieldLine("run", st.kind.String(), 12),
@@ -3044,14 +2988,91 @@ func (m model) renderClientInspector(c ClientRow, width int) string {
 		stat, _ := m.tunnelDataFor(c.Name)
 		lines = append(lines, detailFieldLine("data", truncateTail(tunnelDataInspectorValue(stat, time.Now()), maxInt(10, width-16)), 12))
 	}
+	action := m.clientInspectorAction(c)
+	actionWidth := clientInspectorActionWidth(width)
+	canExpand := m.dashboardDetail && ansi.StringWidth(action) > actionWidth
+	actionHeading := headerStyle.Render(padRight("LAST SIGNAL", clientInspectorSignalWidth) + "NEXT ACTION")
+	age := padRight(formatAge(st.at, time.Now()), clientInspectorSignalWidth)
+	if canExpand {
+		hint := i18n.Text("ещё", "more")
+		if m.clientActionExpanded {
+			hint = i18n.Text("свернуть", "less")
+		}
+		actionHeading += dimStyle.Render(" [space] " + hint)
+	}
+	lines = append(lines, "", actionHeading)
+	if canExpand && m.clientActionExpanded {
+		first, rest, hasContinuation := strings.Cut(ansi.Wrap(action, actionWidth, ""), "\n")
+		lines = append(lines, age+first)
+		if hasContinuation {
+			second, _, hasMore := strings.Cut(rest, "\n")
+			if hasMore {
+				second = truncateTail(second+"...", actionWidth)
+			}
+			lines = append(lines, strings.Repeat(" ", clientInspectorSignalWidth)+second)
+		}
+	} else {
+		lines = append(lines, age+truncateTail(action, actionWidth))
+	}
+	actionEnd = len(lines)
 	lines = append(lines,
-		"",
-		headerStyle.Render(padRight("LAST SIGNAL", 18)+"NEXT ACTION"),
-		padRight(formatAge(st.at, time.Now()), 18)+truncateTail(clientNextAction(c, st.kind), maxInt(10, width-22)),
 		"",
 		dimStyle.Render("[n] restart selected client   [r]/[m] routing master   [d] doctor   [w] advanced"),
 	)
-	return boxed(" Client inspector ", strings.Join(lines, "\n"), borderDim, width)
+	return lines, actionEnd
+}
+
+func (m model) clientInspectorAction(c ClientRow) string {
+	action := strings.ReplaceAll(clientNextAction(c, m.clientState[c.Name].kind), "\r\n", "\n")
+	action = strings.Map(func(r rune) rune {
+		switch r {
+		case '\r', '\n', '\t':
+			return ' '
+		default:
+			return r
+		}
+	}, action)
+	return strings.TrimSpace(action)
+}
+
+func clientInspectorActionWidth(width int) int {
+	return maxInt(1, width-4-clientInspectorSignalWidth)
+}
+
+func (m *model) toggleClientInspectorAction() {
+	c, ok := m.focusedClient()
+	if !ok {
+		return
+	}
+	if m.clientActionExpanded {
+		m.clientActionExpanded = false
+		return
+	}
+	width := m.width
+	if width <= 0 {
+		width = defaultWidth
+	}
+	if ansi.StringWidth(m.clientInspectorAction(c)) <= clientInspectorActionWidth(width) {
+		return
+	}
+	m.clientActionExpanded = true
+
+	// Keep the heading and continuation in view in a short terminal.
+	page := m.height - m.dashboardChromeLines(width)
+	if m.perfVisible() {
+		page -= renderedLineCount(m.renderPerfPanel(width))
+	}
+	if page <= 0 {
+		return
+	}
+	_, actionEnd := m.clientInspectorBody(c, width)
+	actionEnd += renderedLineCount(m.renderDashboardStatusTable(width))
+	if width > 6 {
+		actionEnd++ // Inspector top border.
+	}
+	firstVisible := maxInt(0, actionEnd-page)
+	heading := actionEnd - 3 // Heading and two action rows.
+	m.bodyScroll = clampInt(m.bodyScroll, firstVisible, maxInt(firstVisible, heading))
 }
 
 func (m model) singBoxInspectorLineCount() int {
@@ -3165,7 +3186,7 @@ func clientNextAction(c ClientRow, st events.Kind) string {
 		return "no action"
 	}
 	if c.Hint != "" {
-		return c.Hint
+		return config.DisplayClientHint(c.Hint)
 	}
 	return defaultHint(c)
 }
@@ -3363,11 +3384,11 @@ func stateIsHealthy(k events.Kind) bool {
 func defaultHint(c ClientRow) string {
 	switch c.Type {
 	case "tunnel":
-		return fmt.Sprintf("Запустите %s (адаптер %q не виден).", c.Name, c.Adapter)
+		return fmt.Sprintf(i18n.Text("Запустите %s (адаптер %q не виден).", "Start %s (adapter %q was not detected)."), c.Name, c.Adapter)
 	case "proxy":
-		return fmt.Sprintf("Запустите %s (порт %d не отвечает).", c.Name, c.Port)
+		return fmt.Sprintf(i18n.Text("Запустите %s (порт %d не отвечает).", "Start %s (port %d is not responding)."), c.Name, c.Port)
 	}
-	return fmt.Sprintf("Запустите %s — адаптер или порт недоступны.", c.Name)
+	return fmt.Sprintf(i18n.Text("Запустите %s — адаптер или порт недоступны.", "Start %s. Its adapter or port is unavailable."), c.Name)
 }
 
 func (m model) renderActionsBox(lines []actionLine, width int) string {

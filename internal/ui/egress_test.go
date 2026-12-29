@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/events"
 )
 
@@ -75,21 +74,5 @@ func TestEgressAgeSuffix_thresholds(t *testing.T) {
 	}
 	if s := egressAgeSuffix(time.Time{}); s != "" {
 		t.Errorf("zero stamp should have no suffix, got %q", s)
-	}
-}
-
-func TestExpectIPv6InTun(t *testing.T) {
-	if expectIPv6InTun(nil) {
-		t.Errorf("nil cfg should report no v6")
-	}
-	cfg := &config.Config{}
-	if expectIPv6InTun(cfg) {
-		t.Errorf("empty cfg should report no v6")
-	}
-	cfg.SingBox.Overrides.ExtraInbounds = []map[string]any{
-		{"type": "tun", "inet6_address": "fdfe:dcba:9876::1/126"},
-	}
-	if !expectIPv6InTun(cfg) {
-		t.Errorf("cfg with TUN inet6_address override should report v6 configured")
 	}
 }

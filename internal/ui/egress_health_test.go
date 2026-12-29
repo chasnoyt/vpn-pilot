@@ -53,3 +53,24 @@ func TestRuntimeAttention_EgressFailingIsFieldFirst(t *testing.T) {
 		}
 	}
 }
+
+// Both findings carry "egress" in their Field, which the keyword branch read as
+// the audit's "review unknown outbound endpoints": the header sent the user to a
+// list that says nothing about IPv6 or the exit country.
+func TestRuntimeAttention_LeakAndGeoMismatchNameTheirOwnAction(t *testing.T) {
+	for field, want := range map[string]string{
+		"egress.ipv6_leak":    "disable IPv6",
+		"egress.geo_mismatch": "exit client",
+	} {
+		alert := events.ConfigFinding{Level: events.SevWarn, Field: field,
+			Message:    "TUN has no IPv6 address — traffic is egressing direct",
+			Suggestion: "the underlay DNS, route or tunnel may be down"}
+		if got := runtimeAttentionAlias(alert, "sing-box", false); !strings.Contains(got, want) {
+			t.Errorf("%s: header says %q, want its own action (%q)", field, got, want)
+		}
+	}
+	audit := events.ConfigFinding{Level: events.SevWarn, Field: "runtime.egress.audit", Message: "unknown outbound endpoint"}
+	if got := runtimeAttentionAlias(audit, "sing-box", false); !strings.Contains(got, "outbound endpoints") {
+		t.Errorf("egress audit lost its action: %q", got)
+	}
+}

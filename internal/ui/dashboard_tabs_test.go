@@ -4,9 +4,38 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/events"
 )
+
+func TestRenderTabBarKeepsAllTabsVisible(t *testing.T) {
+	compact := []string{"1 Dash", "2 Trace", "3 Routes", "4 Control", "5 Conns", "6 Lenses", "7 Proxy"}
+	full := []string{"1 Dashboard", "2 Diagnose", "3 Edit routes", "4 Control", "5 Connections", "6 Lenses", "7 System proxy"}
+
+	for _, tab := range []dashboardTab{tabDashboard, tabSysProxy} {
+		m := model{activeTab: tab}
+		for _, tc := range []struct {
+			width  int
+			labels []string
+		}{
+			{60, compact},
+			{80, compact},
+			{116, full},
+		} {
+			got := ansi.Strip(m.renderTabBar(tc.width))
+			for _, label := range tc.labels {
+				if !strings.Contains(got, label) {
+					t.Errorf("tab %d at width %d: missing %q in %q", tab, tc.width, label, got)
+				}
+			}
+			if width := ansi.StringWidth(got); width != tc.width {
+				t.Errorf("tab %d width = %d, want %d", tab, width, tc.width)
+			}
+		}
+	}
+}
 
 // TestRoutingTopStrip verifies the one-liner that replaces the old
 // Routing policy block in Diagnose: it must surface config_mode, TUN

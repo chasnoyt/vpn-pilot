@@ -136,6 +136,35 @@ func TestOverrides_MixedAppendAndPatchGolden(t *testing.T) {
 	goldenCheck(t, "overrides-mixed-append-and-patch", rendered)
 }
 
+func TestOverrides_DistinguishesInsertedRuleFromMutatedGuard(t *testing.T) {
+	for _, index := range []string{"0", "1"} {
+		t.Run("insert-"+index, func(t *testing.T) {
+			cfg := managedCfg(map[string]config.ClientSpec{
+				"client": {Type: config.TypeTunnel, Kind: config.KindOpenVPN, Adapter: "Test Adapter"},
+			}, "p", []string{"client"})
+			base, err := Build(cfg, "p", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ov := config.Overrides{Patches: []config.JSONPatchOp{
+				{Op: "add", Path: "/route/rules/" + index, Value: map[string]any{
+					"rule_set": ClientEndpointRuleSetTag, "port": 443, "outbound": tagBlock,
+				}},
+			}}
+			merged, err := applyOverrides(base, ov, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules := routeRules(t, merged)
+			assertTUNPeerDNSRule(t, rules[0])
+			assertDNSStormGuard(t, rules[1])
+			if ruleMap(t, rules[2])["outbound"] != tagBlock {
+				t.Fatal("inserted port rule disappeared behind the DNS guards")
+			}
+		})
+	}
+}
+
 func TestOverrides_RestoresDNSStormGuardAfterPatchRemove(t *testing.T) {
 	cfg := managedCfg(map[string]config.ClientSpec{
 		"karing": proxyClient(7890),

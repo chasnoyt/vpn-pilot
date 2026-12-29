@@ -109,6 +109,10 @@ type RunnerSpec struct {
 	// line delivery cannot fabricate a burst out of sparse failures.
 	// nil = no sink (tests, non-sing-box runners).
 	OnUnderlayFlowFailure func(client string, uptimeSec int64, at time.Time)
+	// OnRuleSetReloadFailure reports the tag of a local rule-set whose changed
+	// file sing-box could not open: it keeps the previous rules and does not
+	// retry, so the supervisor has to produce a new change. nil = no sink.
+	OnRuleSetReloadFailure func(tag string)
 	// EgressOwner attributes a failed destination to the underlay client its
 	// explicit route (dnsName: its DNS rule's server) goes through, for the
 	// egress-failure tally. nil = no attribution.
@@ -329,7 +333,7 @@ func (r *Runner) pipeLogs(rd io.Reader, lvl events.Level) {
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	filters := newLogFilterPipeline(r.spec, r.bus, r.log, r.stopping.Load, r.emitRuntimeAlert)
-	defer filters.Flush(time.Now())
+	defer func() { filters.Flush(time.Now()) }() // the time the pipe closed, not opened
 	for sc.Scan() {
 		msg := sc.Text()
 		if effective := pipedLogLevel(r.spec.Source, lvl, msg); effective >= events.LvlError {
@@ -371,10 +375,7 @@ func (r *Runner) emit(k events.Kind, pid int, err error) {
 }
 
 func (r *Runner) emitRuntimeAlert(at time.Time, finding events.ConfigFinding) {
-	select {
-	case r.bus.Events <- events.Event{Kind: events.RuntimeAlert, At: at, RuntimeAlert: finding}:
-	default:
-	}
+	r.bus.Publish(events.Event{Kind: events.RuntimeAlert, At: at, RuntimeAlert: finding})
 	// Persist it too: the bus copy only reaches the in-memory attention queue,
 	// so without this a burst alert (B73 socks5 rejects) leaves no trace in
 	// watchdog.log and none at all in --headless. Filters own the rate limiting.

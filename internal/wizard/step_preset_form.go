@@ -131,9 +131,9 @@ func (s *presetFormStep) ensurePrimed(m *Model) {
 				text: newTextField("Profile:", val),
 			})
 		case FieldHint:
-			val := s.preset.Template.Hint
+			val := config.DisplayClientHint(s.preset.Template.Hint)
 			if haveExisting && existing.Hint != "" {
-				val = existing.Hint
+				val = config.DisplayClientHint(existing.Hint)
 			}
 			s.fields = append(s.fields, &formField{
 				kind: ffHint,
@@ -224,7 +224,7 @@ func (s *presetFormStep) View(m *Model) string {
 	}
 	lines := []string{titleStyle.Render(" " + title + " "), ""}
 	if s.preset != nil {
-		lines = append(lines, dimStyle.Render(s.preset.Description), "")
+		lines = append(lines, dimStyle.Render(s.preset.description.String()), "")
 	}
 	for i, f := range s.fields {
 		lines = append(lines, f.text.render(i == s.focus))

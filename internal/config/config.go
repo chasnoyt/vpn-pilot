@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -38,6 +39,7 @@ type Config struct {
 	Logging        Logging                `yaml:"logging"`
 	ClashAPI       ClashAPI               `yaml:"clash_api"`
 	NRPT           NRPT                   `yaml:"nrpt"`
+	HostFallback   HostFallback           `yaml:"host_fallback"`
 	EgressBridge   EgressBridge           `yaml:"egress_bridge"`
 	LeakWatch      LeakWatch              `yaml:"leakwatch"`
 }
@@ -145,6 +147,17 @@ type NRPT struct {
 // Used by callers (and tests) to decide whether to spin up the guard.
 func (n NRPT) IsZero() bool {
 	return len(n.Rules) == 0
+}
+
+// HostFallback lists names that must stay reachable while DNS does not answer
+// for them (internal/hostpin): the pilot remembers the address each name
+// resolves to and, when its DNS stops returning one, keeps that address in a
+// marked block of the Windows hosts file until DNS answers again. Auto config
+// mode only; the names must serve HTTPS on port 443, because the certificate is
+// what proves the remembered address still belongs to the name.
+type HostFallback struct {
+	// Names are exact host names (intranet.corp.example), not suffixes.
+	Names []string `yaml:"names"`
 }
 
 // NRPTRule is one desired Name Resolution Policy Table entry. Two rules
@@ -347,6 +360,15 @@ func (r Routing) IsAutoProcessBypassEnabled() bool {
 type RouteRule struct {
 	Match    RouteMatch `yaml:"match"`
 	Outbound string     `yaml:"outbound"` // direct | block | via:<client> | tag:<extra-outbound>
+	// Killswitch (B264) makes the rule's IPv4 ip_cidr networks reachable only
+	// through the sing-box TUN: the pilot keeps one Windows Firewall rule
+	// (internal/killswitch) that blocks them from every other local address.
+	// The firewall rule outlives the pilot, so a VPN client whose server
+	// handshake rides this rule cannot fall back to the raw uplink while
+	// sing-box is restarting, crashed or not running at all. sing-box itself
+	// must never dial these addresses outside the TUN, so the outbound may
+	// not be `direct` or a tunnel client (validateKillswitchRule).
+	Killswitch bool `yaml:"killswitch,omitempty"`
 }
 
 type RouteMatch struct {
@@ -1990,6 +2012,9 @@ func (c *Config) validate() ([]string, error) {
 	if err := c.validateNRPT(); err != nil {
 		return append(cw, rw...), err
 	}
+	if err := c.validateHostFallback(); err != nil {
+		return append(cw, rw...), err
+	}
 	aw, err := c.validateAccessGroups()
 	if err != nil {
 		return append(append(cw, rw...), aw...), err
@@ -2270,6 +2295,13 @@ func (c *Config) validateRoutingAndDNS() ([]string, error) {
 		if err := validateRouteMatch(i, r.Match); err != nil {
 			return warnings, err
 		}
+		if r.Killswitch {
+			w, err := c.validateKillswitchRule(i, r)
+			warnings = append(warnings, w...)
+			if err != nil {
+				return warnings, err
+			}
+		}
 	}
 	tags := make(map[string]bool, len(c.DNS.Servers))
 	for i, s := range c.DNS.Servers {
@@ -2335,6 +2367,9 @@ func (c *Config) validateClientFallbacks(dnsTags map[string]bool) ([]string, err
 		if od.Outbound == "via:"+name {
 			return warnings, fmt.Errorf("%s.outbound = %q points the client at itself", field, od.Outbound)
 		}
+		if err := c.checkFallbackChain(field+".outbound", od.Outbound, false); err != nil {
+			return warnings, err
+		}
 		bound := c.dnsServersVia(name)
 		if od.DNS == "" {
 			if len(bound) > 0 {
@@ -2392,6 +2427,41 @@ func (c *Config) validateNRPT() error {
 	return nil
 }
 
+// validateHostFallback refuses entries the guard could never use: it works on
+// exact host names (a suffix has no address of its own) and asks the DNS that
+// the generated sing-box config serves.
+func (c *Config) validateHostFallback() error {
+	if len(c.HostFallback.Names) == 0 {
+		return nil
+	}
+	if c.SingBox.ConfigMode != SingBoxConfigModeAuto {
+		return fmt.Errorf("host_fallback requires singbox.config_mode: auto")
+	}
+	for i, name := range c.HostFallback.Names {
+		if !isExactHostName(name) {
+			return fmt.Errorf("host_fallback.names[%d] %q is not a full host name (example: intranet.corp.example; no wildcard, suffix, address or port)", i, name)
+		}
+	}
+	return nil
+}
+
+func isExactHostName(name string) bool {
+	if len(name) > 253 || !strings.Contains(name, ".") || net.ParseIP(name) != nil {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // dnsServersVia lists the dns.servers[].tag entries whose detour is the
 // client (normalized `via:<client>` form).
 func (c *Config) dnsServersVia(client string) []string {
@@ -2431,6 +2501,76 @@ func validateRouteMatch(idx int, m RouteMatch) error {
 		if strings.TrimSpace(rs) == "" {
 			return fmt.Errorf("routing.rules[%d].match.rule_set[%d] is empty", idx, j)
 		}
+	}
+	return nil
+}
+
+// KillswitchPrefixes returns the IPv4 networks of one rule's ip_cidr list,
+// masked (a bare address counts as /32); IPv6 and unparsable entries are
+// skipped — sing-box reports the latter itself.
+func KillswitchPrefixes(m RouteMatch) []netip.Prefix {
+	var out []netip.Prefix
+	for _, raw := range m.IPCidr {
+		s := strings.TrimSpace(raw)
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			a, aerr := netip.ParseAddr(s)
+			if aerr != nil {
+				continue
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		if !p.Addr().Is4() {
+			continue
+		}
+		out = append(out, p.Masked())
+	}
+	return out
+}
+
+// validateKillswitchRule (B264): the firewall rule blocks the rule's networks
+// from every local address except the sing-box TUN, so the route itself must
+// leave the host from somewhere else — a policy exit (tag:) or a proxy
+// client's own upstream. `direct`, or a tunnel client sing-box dials through
+// its adapter, would be blocked by the very rule meant to protect it.
+func (c *Config) validateKillswitchRule(idx int, r RouteRule) ([]string, error) {
+	field := fmt.Sprintf("routing.rules[%d].killswitch", idx)
+	var warnings []string
+	if len(KillswitchPrefixes(r.Match)) == 0 {
+		return nil, fmt.Errorf("%s needs at least one IPv4 entry in match.ip_cidr: the firewall rule is built from those networks (domains cannot be firewalled)", field)
+	}
+	for _, raw := range r.Match.IPCidr {
+		if p, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil && p.Addr().Is6() {
+			warnings = append(warnings, fmt.Sprintf("config: %s does not cover %s — the sing-box TUN is IPv4-only, so only the IPv4 entries are firewalled", field, raw))
+		}
+	}
+	if len(r.Match.DomainSuffix) > 0 || len(r.Match.Port) > 0 || len(r.Match.PortRange) > 0 || len(r.Match.Network) > 0 {
+		warnings = append(warnings, fmt.Sprintf("config: %s covers the whole ip_cidr networks on every port and protocol, wider than the rule's other match fields", field))
+	}
+	switch out := r.Outbound; {
+	case out == "direct":
+		return warnings, fmt.Errorf("%s with outbound direct: sing-box would dial these networks from the uplink address the firewall rule blocks — route them through a policy exit (tag:<outbound>) or a proxy client", field)
+	case strings.HasPrefix(out, "via:"):
+		return warnings, c.checkFallbackChain(field, out, true)
+	}
+	return warnings, nil
+}
+
+// Each via: fallback selects the next client's selector, so simultaneous
+// failures can reach every hop in the chain.
+func (c *Config) checkFallbackChain(field, ref string, killswitch bool) error {
+	seen := make(map[string]bool)
+	for strings.HasPrefix(ref, "via:") {
+		name := strings.TrimPrefix(ref, "via:")
+		if seen[name] {
+			return fmt.Errorf("%s: on_down fallback cycle at client %q", field, name)
+		}
+		seen[name] = true
+		spec := c.Clients[name]
+		if killswitch && spec.Type == TypeTunnel {
+			return fmt.Errorf("%s routes through tunnel client %q: sing-box dials these networks from its adapter address, which the firewall rule blocks — only a policy exit (tag:<outbound>) or a proxy client may carry a killswitch rule", field, name)
+		}
+		ref = spec.OnDown.Outbound
 	}
 	return nil
 }
@@ -2714,6 +2854,9 @@ func validateClient(name string, s ClientSpec) ([]string, error) {
 	case TypeProxy:
 		if s.Port <= 0 {
 			return nil, fmt.Errorf("client %q: port > 0 is required for proxy type", name)
+		}
+		if s.Port > 65535 {
+			return nil, fmt.Errorf("client %q: port %d exceeds 65535", name, s.Port)
 		}
 		for _, p := range s.SiblingPorts {
 			if p <= 0 || p > 65535 {

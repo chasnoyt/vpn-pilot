@@ -141,7 +141,9 @@ func fakeEgressOwner(owners map[string]EgressOwner, calls *[]egressOwnerCall) fu
 func handleEgressLine(t *testing.T, f *egressFailureTallyLogFilter, line string) events.EgressFailureStat {
 	t.Helper()
 	b := events.NewBus()
-	f.Handle(&logFilterContext{bus: b, source: events.SrcSingBox}, line, time.Date(2026, 10, 3, 23, 55, 32, 0, time.UTC))
+	ctx, now := &logFilterContext{bus: b, source: events.SrcSingBox}, time.Date(2026, 10, 3, 23, 55, 32, 0, time.UTC)
+	f.Handle(ctx, line, now)
+	f.sendPending(ctx, now, true) // a second line within the interval waits
 	e := <-b.Events
 	for _, s := range e.EgressFailures {
 		if strings.Contains(line, s.Host) {

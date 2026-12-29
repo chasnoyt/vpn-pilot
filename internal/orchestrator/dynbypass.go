@@ -68,12 +68,12 @@ func (s *dynBypassState) setProfile(cfg *config.Config, profile string) {
 // files. The returned channel receives the active profile on switches (same
 // contract as the other guard loops) — the endpoint scanner needs it to know
 // which executables to attribute.
-func (o *Orchestrator) startDynamicBypassLoop(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startDynamicBypassLoop(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || o.cfg().SingBox.ConfigMode != config.SingBoxConfigModeAuto || o.cfg().SingBox.EffectivePath == "" {
 		return nil
 	}
-	profiles := make(chan string, 1)
-	go func() {
+	profiles := newProfileUpdates()
+	o.goBackgroundWriter(func() {
 		state := &dynBypassState{}
 		state.setProfile(o.cfg(), profile)
 		// First pass immediately: render materialises the files empty; fill
@@ -97,9 +97,12 @@ func (o *Orchestrator) startDynamicBypassLoop(ctx context.Context, profile strin
 				o.assertEndpointBypass(state)
 			}
 		}
-	}()
+	})
 	return profiles
 }
+
+// collectResolversFn is the adapter DNS scan; tests replace it.
+var collectResolversFn = dynbypass.CollectResolvers
 
 // dynBypassTUNPrefix is the TUN's own subnet in masked form; addresses inside
 // it never enter a bypass list (the peer-DNS hijack rule must keep winning).
@@ -114,7 +117,7 @@ func dynBypassTUNPrefix() netip.Prefix {
 // assertResolverBypass rebuilds the resolver list from live adapter state and
 // rewrites the rule-set file when it changed.
 func (o *Orchestrator) assertResolverBypass(state *dynBypassState) {
-	addrs, err := dynbypass.CollectResolvers()
+	addrs, err := collectResolversFn()
 	if err != nil {
 		o.logDynBypassErr(state, "adapter DNS scan", err)
 		return

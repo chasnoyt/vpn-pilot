@@ -170,12 +170,12 @@ func (o *Orchestrator) notifyVerdict(name string, down bool, state *failClosedSt
 // routing.on_client_down is `block` in auto config mode. The returned channel
 // receives the active profile on switches (same contract as the other guard
 // loops) — the guard needs it to know which client backs route.final.
-func (o *Orchestrator) startFailClosedGuard(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startFailClosedGuard(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || !o.cfg().FailClosedOnClientDown() {
 		return nil
 	}
-	profiles := make(chan string, 1)
-	go func() {
+	profiles := newProfileUpdates()
+	o.goBackgroundWriter(func() {
 		state := newFailClosedState(profile)
 		ticker := time.NewTicker(failClosedGuardInterval)
 		defer ticker.Stop()
@@ -197,7 +197,7 @@ func (o *Orchestrator) startFailClosedGuard(ctx context.Context, profile string)
 				o.releaseFailClosed(ctx, state)
 			}
 		}
-	}()
+	})
 	return profiles
 }
 
@@ -499,6 +499,8 @@ func (s *failClosedState) recordRuleSet(armed bool) {
 // writeFailClosedRuleSet mirrors sbgen.Write's tmp+rename dance so sing-box's
 // fswatch never observes a half-written rule-set.
 func writeFailClosedRuleSet(path string, content []byte) error {
+	ruleSetFileMu.Lock()
+	defer ruleSetFileMu.Unlock()
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, content, 0o600); err != nil {
 		return err

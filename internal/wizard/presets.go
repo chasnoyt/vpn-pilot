@@ -6,6 +6,7 @@ import (
 
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/discover"
+	"singbox-watchdog/internal/i18n"
 )
 
 // PresetField identifies one editable slot shown to the user while filling
@@ -30,7 +31,7 @@ const (
 type Preset struct {
 	ID           string
 	Display      string
-	Description  string
+	description  i18n.Message
 	DefaultName  string
 	Template     config.ClientSpec
 	Variable     []PresetField
@@ -39,20 +40,26 @@ type Preset struct {
 	BinaryKey    string                 // key into discover.FindBinaries()
 }
 
+func (p Preset) localizedTemplate() config.ClientSpec {
+	spec := p.Template
+	spec.Hint = config.DisplayClientHint(spec.Hint)
+	return spec
+}
+
 // Presets is the MVP catalog. Declaration order = preset-picker rendering
 // order. Adding a new preset: append here; tests enforce shape invariants.
 var Presets = []Preset{
 	{
 		ID:          "anyconnect",
 		Display:     "Cisco AnyConnect",
-		Description: "Корпоративный VPN с OTP. Держишь сам в трее, supervisor проверяет адаптер.",
+		description: i18n.Message{Russian: "Корпоративный VPN с OTP. Держишь сам в трее, supervisor проверяет адаптер.", English: "Corporate VPN with one-time passwords. You manage the client, and VPN Pilot watches its adapter."},
 		DefaultName: "anyconnect",
 		Template: config.ClientSpec{
 			RunBy:     config.RunByUser,
 			Type:      config.TypeTunnel,
 			Kind:      config.KindCisco,
 			Color:     config.ClientColorGreen,
-			Hint:      `Запустите Cisco AnyConnect и подключитесь к нужному профилю.`,
+			Hint:      config.PresetHint("anyconnect"),
 			WaitForUp: 60 * time.Second,
 		},
 		Variable:     []PresetField{FieldClientName, FieldAdapter, FieldProfileString, FieldHint, FieldKind, FieldAdvanced},
@@ -61,14 +68,14 @@ var Presets = []Preset{
 	{
 		ID:          "openvpn-gui",
 		Display:     "OpenVPN GUI",
-		Description: "Ты запускаешь OpenVPN GUI в трее, supervisor проверяет TAP/Wintun-адаптер.",
+		description: i18n.Message{Russian: "Ты запускаешь OpenVPN GUI в трее, supervisor проверяет TAP/Wintun-адаптер.", English: "You run OpenVPN GUI in the system tray, and VPN Pilot watches its TAP or Wintun adapter."},
 		DefaultName: "openvpn",
 		Template: config.ClientSpec{
 			RunBy:          config.RunByUser,
 			Type:           config.TypeTunnel,
 			Kind:           config.KindOpenVPN,
 			Color:          config.ClientColorYellow,
-			Hint:           `Запустите OpenVPN GUI и подключитесь к нужному .ovpn профилю.`,
+			Hint:           config.PresetHint("openvpn-gui"),
 			AdapterWatcher: true,
 			WaitForUp:      30 * time.Second,
 		},
@@ -78,14 +85,14 @@ var Presets = []Preset{
 	{
 		ID:          "openvpn-connect",
 		Display:     "OpenVPN Connect",
-		Description: "Официальный клиент OpenVPN Connect v3 (TAP или DCO адаптер). Держишь сам, supervisor проверяет адаптер.",
+		description: i18n.Message{Russian: "Официальный клиент OpenVPN Connect v3 (TAP или DCO адаптер). Держишь сам, supervisor проверяет адаптер.", English: "Official OpenVPN Connect v3 client. You run it, and VPN Pilot watches its TAP or DCO adapter."},
 		DefaultName: "openvpn-connect",
 		Template: config.ClientSpec{
 			RunBy:          config.RunByUser,
 			Type:           config.TypeTunnel,
 			Kind:           config.KindOpenVPN,
 			Color:          config.ClientColorYellow,
-			Hint:           `Запустите OpenVPN Connect, импортируйте профиль и подключитесь.`,
+			Hint:           config.PresetHint("openvpn-connect"),
 			AdapterWatcher: true,
 			WaitForUp:      45 * time.Second,
 		},
@@ -96,14 +103,14 @@ var Presets = []Preset{
 	{
 		ID:          "v2rayn",
 		Display:     "v2rayN",
-		Description: "Прокси-клиент. Держишь сам, supervisor проверяет SOCKS-порт.",
+		description: i18n.Message{Russian: "Прокси-клиент. Держишь сам, supervisor проверяет SOCKS-порт.", English: "Proxy client. You run it, and VPN Pilot watches its SOCKS port."},
 		DefaultName: "v2rayn",
 		Template: config.ClientSpec{
 			RunBy:     config.RunByUser,
 			Type:      config.TypeProxy,
 			Kind:      config.KindV2rayN,
 			Color:     config.ClientColorBlue,
-			Hint:      `Запустите v2rayN и убедитесь, что SOCKS-порт слушается.`,
+			Hint:      config.PresetHint("v2rayn"),
 			WaitForUp: 10 * time.Second,
 		},
 		Variable:    []PresetField{FieldClientName, FieldPort, FieldHint, FieldKind, FieldAdvanced},
@@ -113,14 +120,14 @@ var Presets = []Preset{
 	{
 		ID:          "karing",
 		Display:     "Karing",
-		Description: "GUI-прокси-клиент. Держишь сам, supervisor проверяет локальный порт.",
+		description: i18n.Message{Russian: "GUI-прокси-клиент. Держишь сам, supervisor проверяет локальный порт.", English: "Desktop proxy client. You run it, and VPN Pilot watches its local proxy port."},
 		DefaultName: "karing",
 		Template: config.ClientSpec{
 			RunBy:     config.RunByUser,
 			Type:      config.TypeProxy,
 			Kind:      config.KindKaring,
 			Color:     config.ClientColorBrightBlue,
-			Hint:      `Запустите Karing в proxy/system-proxy mode: TUN выключен, rule-based proxy port 3067 включён.`,
+			Hint:      config.PresetHint("karing"),
 			WaitForUp: 10 * time.Second,
 		},
 		Variable:    []PresetField{FieldClientName, FieldPort, FieldHint, FieldKind, FieldAdvanced},
@@ -130,14 +137,14 @@ var Presets = []Preset{
 	{
 		ID:          "hiddify",
 		Display:     "Hiddify App",
-		Description: "GUI-прокси на sing-box/Xray. Держишь сам, supervisor проверяет локальный mixed/SOCKS-порт.",
+		description: i18n.Message{Russian: "GUI-прокси на sing-box/Xray. Держишь сам, supervisor проверяет локальный mixed/SOCKS-порт.", English: "Desktop proxy client based on sing-box or Xray. VPN Pilot watches its local mixed or SOCKS port."},
 		DefaultName: "hiddify",
 		Template: config.ClientSpec{
 			RunBy:     config.RunByUser,
 			Type:      config.TypeProxy,
 			Kind:      config.KindHiddify,
 			Color:     config.ClientColorBlue,
-			Hint:      `Запустите Hiddify App, подключите профиль и убедитесь, что локальный mixed/SOCKS-порт включён.`,
+			Hint:      config.PresetHint("hiddify"),
 			WaitForUp: 10 * time.Second,
 		},
 		Variable:    []PresetField{FieldClientName, FieldPort, FieldHint, FieldKind, FieldAdvanced},
@@ -147,14 +154,14 @@ var Presets = []Preset{
 	{
 		ID:          "throne",
 		Display:     "Throne",
-		Description: "GUI-прокси-клиент на sing-box, наследник Nekoray. Держишь сам, supervisor проверяет локальный SOCKS-порт.",
+		description: i18n.Message{Russian: "GUI-прокси-клиент на sing-box, наследник Nekoray. Держишь сам, supervisor проверяет локальный SOCKS-порт.", English: "Desktop proxy client based on sing-box and a successor to Nekoray. VPN Pilot watches its local SOCKS port."},
 		DefaultName: "throne",
 		Template: config.ClientSpec{
 			RunBy:     config.RunByUser,
 			Type:      config.TypeProxy,
 			Kind:      config.KindThrone,
 			Color:     config.ClientColorGreen,
-			Hint:      `Запустите Throne, подключите профиль и убедитесь, что локальный SOCKS-порт включён.`,
+			Hint:      config.PresetHint("throne"),
 			WaitForUp: 10 * time.Second,
 		},
 		Variable:    []PresetField{FieldClientName, FieldPort, FieldHint, FieldKind, FieldAdvanced},
@@ -164,14 +171,14 @@ var Presets = []Preset{
 	{
 		ID:          "happ",
 		Display:     "Happ",
-		Description: "GUI-прокси на Xray. Держишь сам, supervisor проверяет локальный SOCKS-порт.",
+		description: i18n.Message{Russian: "GUI-прокси на Xray. Держишь сам, supervisor проверяет локальный SOCKS-порт.", English: "Desktop proxy client based on Xray. VPN Pilot watches its local SOCKS port."},
 		DefaultName: "happ",
 		Template: config.ClientSpec{
 			RunBy:     config.RunByUser,
 			Type:      config.TypeProxy,
 			Kind:      config.KindHapp,
 			Color:     config.ClientColorMagenta,
-			Hint:      `Запустите Happ, подключите профиль и убедитесь, что локальный SOCKS-порт включён (TUN выключен).`,
+			Hint:      config.PresetHint("happ"),
 			WaitForUp: 10 * time.Second,
 		},
 		Variable:    []PresetField{FieldClientName, FieldPort, FieldHint, FieldKind, FieldAdvanced},
@@ -181,14 +188,14 @@ var Presets = []Preset{
 	{
 		ID:          "amneziawg",
 		Display:     "AmneziaWG",
-		Description: "WireGuard-форк. Держишь сам, supervisor проверяет адаптер.",
+		description: i18n.Message{Russian: "WireGuard-форк. Держишь сам, supervisor проверяет адаптер.", English: "WireGuard fork. You manage the client, and VPN Pilot watches its adapter."},
 		DefaultName: "amneziawg",
 		Template: config.ClientSpec{
 			RunBy:     config.RunByUser,
 			Type:      config.TypeTunnel,
 			Kind:      config.KindAmneziaWG,
 			Color:     config.ClientColorCyan,
-			Hint:      `Запустите AmneziaWG и подключите нужный туннель.`,
+			Hint:      config.PresetHint("amneziawg"),
 			WaitForUp: 15 * time.Second,
 		},
 		Variable:     []PresetField{FieldClientName, FieldAdapter, FieldHint, FieldKind, FieldAdvanced},
@@ -198,7 +205,7 @@ var Presets = []Preset{
 	{
 		ID:          "openvpn-cli",
 		Display:     "OpenVPN CLI (saved creds)",
-		Description: "openvpn.exe с --auth-user-pass <file>. Только для сохранённых creds: интерактивный логин зависнет.",
+		description: i18n.Message{Russian: "openvpn.exe с --auth-user-pass <file>. Только для сохранённых creds: интерактивный логин зависнет.", English: "Runs openvpn.exe with --auth-user-pass <file>. Use saved credentials because interactive sign-in will stall."},
 		DefaultName: "openvpn",
 		Template: config.ClientSpec{
 			RunBy:           config.RunByMaster,

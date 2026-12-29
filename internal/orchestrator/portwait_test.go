@@ -222,7 +222,7 @@ func TestStartSingBoxHeldPortEmitsBindConflictConfigError(t *testing.T) {
 		return realActivator
 	}
 
-	degraded := make(chan string, 1)
+	degraded := make(chan degradation, 1)
 	sb, err := o.startSingBox(context.Background(), "p", degraded)
 	if err != nil {
 		t.Fatalf("startSingBox: %v", err)

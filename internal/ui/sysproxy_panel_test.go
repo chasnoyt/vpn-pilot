@@ -3,10 +3,45 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/discover"
 )
+
+func TestRenderSysProxyPanelKeepsLayerNamesVisible(t *testing.T) {
+	m := model{
+		cfg: &config.Config{
+			DefaultProfile: "home",
+			Profiles:       map[string][]string{"home": {"edge"}},
+			Clients:        map[string]config.ClientSpec{"edge": {Type: config.TypeProxy, Port: 10808}},
+		},
+		transparencyAt: time.Now(),
+	}
+	m.sysProxy.WinHTTP.Direct = true
+	m.sysProxy.WinINETUser = discover.WinINETProxy{Enable: true, Server: "127.0.0.1:10808"}
+	m.sysProxy.WinINETMachine = discover.WinINETProxy{Enable: true, Server: "machine-proxy.example:8080"}
+	m.sysProxy.EnvProxy.HTTPProxy = "env-proxy.example:3128"
+
+	for _, width := range []int{60, 79, 80, 93, 94, 116} {
+		got := ansi.Strip(m.renderSysProxyPanel(width))
+		for _, want := range []string{
+			"WinHTTP", "WinINET (user)", "WinINET (HKLM)", "ENV HTTP(S)_PROXY",
+			":10808", "Pilot (edge)", "bypass — not Pilot",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("width %d: missing %q in:\n%s", width, want, got)
+			}
+		}
+		for _, line := range strings.Split(got, "\n") {
+			if cells := ansi.StringWidth(line); cells > width {
+				t.Errorf("width %d: line occupies %d cells: %q", width, cells, line)
+			}
+		}
+	}
+}
 
 func TestSplitProxyServer(t *testing.T) {
 	cases := map[string]struct {

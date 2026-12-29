@@ -34,7 +34,13 @@ import (
 //     streak 3 (~30s) → enqueue CmdRestart. One attempt per conflict
 //     episode (stage-gated) + 5-min rate limit across episodes, and only
 //     while the sing-box TUN is present in the same snapshot (absent TUN =
-//     sing-box is down on purpose — nothing to re-assert).
+//     sing-box is down on purpose — nothing to re-assert) and some adapter
+//     actually holds a default route (no holder = nothing to reclaim from).
+//
+//   no internet uplink: arbitration pauses (B160). Nobody holds the default
+//   route then, and restarting sing-box cannot bring one back — it only tears
+//   the tunnels down again every few minutes for as long as the outage lasts.
+//   Offline ticks neither act nor count toward a streak.
 //
 //   full third-party VPN (client matched, OpenVPN/AnyConnect/Tailscale):
 //     never disabled and never restarted over — that is the user's
@@ -91,6 +97,21 @@ var (
 // set of adapters we Disabled lives on the Orchestrator (mutex-guarded) so
 // shutdown / profile-switch in the main loop can restore them.
 func (o *Orchestrator) arbitrate(ctx context.Context, profile string, status ownershipStatus, snap routediag.Snapshot, state *ownershipMonitorState) {
+	// No uplink: every route finding is a symptom of the missing gateway, not
+	// a competitor to reclaim from. Drop the escalation state so the first
+	// conflict after the uplink returns starts from tier 1 again;
+	// lastArbRestart stays (resetArbitration keeps it).
+	if o.uplinkOffline() {
+		if len(status.routeFindings) > 0 && !state.arbPausedOffline {
+			state.arbPausedOffline = true
+			logger.Forward(o.log, o.bus, events.LvlInfo, events.SrcSupervisor, "",
+				"route arbitration: paused — no internet uplink, so no adapter holds a default route to reclaim; it resumes when the uplink returns")
+		}
+		state.resetArbitration()
+		return
+	}
+	state.arbPausedOffline = false
+
 	// Update streaks: increment keys in conflict this tick, drop keys that
 	// cleared (which also resets their applied-tier so a fresh conflict
 	// escalates from tier 1 again).
@@ -174,8 +195,10 @@ func (o *Orchestrator) arbitrationTactic(profile string, f events.ConfigFinding,
 	// split-/1 routes; a metric boost could not (nothing to outrank with).
 	// client != "" means a known VPN client deliberately owns the route —
 	// never restart over the user's channel (B15: that case is Info anyway
-	// when Pilot keeps a backup route).
-	if client == "" && streak >= arbStreakRestart && o.cfg() != nil &&
+	// when Pilot keeps a backup route). owner == "" means no adapter holds a
+	// default route at all: there is nothing to outrank, and the restart
+	// would only tear the tunnels down.
+	if client == "" && owner != "" && streak >= arbStreakRestart && o.cfg() != nil &&
 		len(singboxTUNInterfaces(snap, o.cfg().SingBox.TUNInterface)) > 0 {
 		return arbiterTactic{action: arbRestart, tier: 2,
 			reason: fmt.Sprintf("unknown owner %q holds the default route while the sing-box TUN is up — restarting sing-box to re-assert its routes", owner)}

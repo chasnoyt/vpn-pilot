@@ -142,7 +142,11 @@ try {
     if (-not (Test-Path -LiteralPath $versionFile)) { throw "VERSION file not found at $versionFile" }
     $buildVersion = (Get-Content -Raw -LiteralPath $versionFile).Trim()
     if ($buildVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "VERSION '$buildVersion' is not SemVer (MAJOR.MINOR.PATCH[-pre])" }
-    $ldflags = "-X singbox-watchdog/internal/buildinfo.Version=$buildVersion " +
+    # A checkout without a site pack builds the English interface, like a release.
+    $uiLanguage = Get-PilotSiteValue $repoRoot 'ui_language' 'en'
+    if ($uiLanguage -notin 'en', 'ru') { throw "site pack ui_language '$uiLanguage' must be en or ru" }
+    $ldflags = "-X singbox-watchdog/internal/i18n.defaultLanguage=$uiLanguage " +
+               "-X singbox-watchdog/internal/buildinfo.Version=$buildVersion " +
                "-X singbox-watchdog/internal/buildinfo.BuildNumber=$buildNumber " +
                "-X singbox-watchdog/internal/buildinfo.BuildTime=$buildTime " +
                "-X singbox-watchdog/internal/buildinfo.Number=$buildNumber " +

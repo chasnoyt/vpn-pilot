@@ -353,6 +353,22 @@ func TestRun_StallIsNotSilence(t *testing.T) {
 	}
 }
 
+func TestRun_ConfirmNewPassword(t *testing.T) {
+	for _, label := range []string{"Confirm New Password: ", "Подтвердите новый пароль: "} {
+		res, _, _ := play(t, baseInput(), func(g *fakeGW) {
+			g.preamble()
+			g.login()
+			first := g.ask("New Password: ")
+			if second := g.ask(label); first != "" && second == first {
+				g.connected()
+			}
+		})
+		if res.Outcome != OutConnected || !res.ChangeAccepted {
+			t.Errorf("%q: outcome %s, change accepted %t", label, res.Outcome, res.ChangeAccepted)
+		}
+	}
+}
+
 func TestClassifyAndParsePrompt(t *testing.T) {
 	p, err := compilePatterns(map[string][]string{"second": {"код из приложения"}})
 	if err != nil {

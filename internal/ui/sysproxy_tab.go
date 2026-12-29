@@ -99,7 +99,7 @@ func (m model) renderSysProxyHandshakeErrors(width int) string {
 			padRight(truncateTail(s.Peer, hsPeerW-1), hsPeerW)+
 				padRight(truncateTail(proc, hsProcW-1), hsProcW)+
 				padRight(truncateTail(s.Label, hsSpokeW-1), hsSpokeW)+
-				padRight(strconv.Itoa(s.Count), 6)+
+				padRight(hitCount(s.Count), 6)+
 				padRight(s.Last.Format("15:04:05"), 10)+
 				handshakeSpan(s.First, s.Last))
 	}

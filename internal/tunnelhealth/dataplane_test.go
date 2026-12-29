@@ -47,6 +47,33 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestProbe_GatewaySilenceDoesNotBlameDNS(t *testing.T) {
+	g, _, _ := newGuard(t, func(cmd string) (string, error) {
+		if strings.Contains(cmd, "Get-NetAdapter") {
+			return "Up|7", nil
+		}
+		if strings.Contains(cmd, "Get-DnsClientServerAddress") {
+			return "", nil
+		}
+		return "", errors.New("unexpected command")
+	})
+	g.gwFn = func(context.Context, int) signal { return signal{sigFail, "gw 192.0.2.1 no ARP reply"} }
+	bus := events.NewBus()
+	r := g.probeOnce(t.Context(), bus, TunnelClient{Name: "client", Adapter: "adapter"})
+	if r.verdict != events.TunnelDataSuspect || r.dns.state != sigNA {
+		t.Fatalf("unexpected probe result: %+v", r)
+	}
+	select {
+	case e := <-bus.Events:
+		msg := e.RuntimeAlert.Message
+		if strings.Contains(msg, "DNS") || !strings.Contains(msg, "192.0.2.1") {
+			t.Errorf("gateway-only failure reported as %q", msg)
+		}
+	default:
+		t.Fatal("missing alert")
+	}
+}
+
 func TestGatewaySignal(t *testing.T) {
 	gw := netip.MustParseAddr("198.51.100.1")
 	if s := gatewaySignal(gw, winnet.Neighbor{MAC: "00-11-22-33-44-55", State: winnet.NeighborReachable}, nil); s.state != sigOK {

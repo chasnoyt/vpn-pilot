@@ -22,6 +22,11 @@ While running, VPN Pilot by default:
 - adds tunnel domains to the current user's proxy exceptions, so that browsers do not send them to a local proxy;
 - keeps the NRPT rules declared in the configuration in place. NRPT rules and proxy exceptions remain after exit.
 
+Only when the configuration asks for it, VPN Pilot also:
+
+- keeps one Windows Firewall rule, `vpn-pilot-killswitch`, for routing rules marked `killswitch: true`. The rule deliberately remains after exit;
+- writes a marked block to the Windows hosts file for `host_fallback.names` while DNS does not answer for them, and removes it on recovery and on exit.
+
 ### Choosing an exit
 
 Classify traffic by how reliable it has to be, and never send traffic that must stay up through a best-effort path. Some exits are unstable by nature: a proxy client may switch servers and reset connections even though its local port stays open. Routing cannot fix that, but it can keep important traffic away from it.
@@ -44,11 +49,13 @@ Classify traffic by how reliable it has to be, and never send traffic that must 
 | `internal/probe`, `internal/routediag` | Traces, live connections, route and DNS snapshots |
 | `internal/tunnelhealth`, `internal/uplink`, `internal/egress` | Is the tunnel, the uplink and the public exit really working? |
 | `internal/nrptguard`, `internal/proxyguard`, `internal/wintunguard` | Keep Windows DNS policy, proxy exceptions and adapters consistent |
+| `internal/killswitch`, `internal/hostpin` | Optional firewall rule for protected networks; hosts-file fallback while DNS is down |
 | `internal/journal`, `internal/recovery` | Record reversible changes and undo them after a crash |
 | `internal/leakwatch`, `internal/egressbridge` | Detect loopback bypasses; HTTP bridge for WSL and proxy-aware apps |
 | `internal/ui`, `internal/wizard`, `internal/routingmaster` | Dashboard, configuration editor, route editor |
+| `internal/i18n` | English and Russian interface text |
 
-Data flows one way: components publish events and log lines on a bus, and the UI reads them. Control flows the other way: the UI sends commands to the orchestrator. Current state lives on a latest-wins board, so a dropped event cannot leave the UI with stale state.
+Data flows one way: components publish events and log lines on a bus, and the UI reads them. Control flows the other way: the UI sends commands to the orchestrator. Current state, alerts included, lives on a latest-wins board, so a dropped event cannot leave the UI with stale state.
 
 ## Lifecycle
 
@@ -56,7 +63,7 @@ Data flows one way: components publish events and log lines on a bus, and the UI
 2. Start all clients of the active profile without waiting for them. A client that needs a person to sign in must not delay sing-box.
 3. Generate the sing-box configuration, check that its ports are free, start sing-box.
 4. Watch everything. Restart what the supervisor owns; for the rest, tell the user what to do.
-5. On shutdown, stop sing-box first, so that no traffic is routed into closing tunnels, then the clients in reverse order.
+5. On shutdown, first end the tunnel sessions that the supervisor started, so that they never fall back to the raw uplink. Then stop sing-box, then the remaining clients in reverse order.
 
 A generator error or a persistent port conflict puts sing-box into `ConfigError`: it stays stopped until the cause is fixed, and clients keep running.
 

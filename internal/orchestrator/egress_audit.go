@@ -10,11 +10,11 @@ import (
 	"singbox-watchdog/internal/logger"
 )
 
-func (o *Orchestrator) startEgressAuditLoop(ctx context.Context, profile string) chan<- string {
+func (o *Orchestrator) startEgressAuditLoop(ctx context.Context, profile string) profileUpdates {
 	if o.cfg() == nil || !o.cfg().Security.EgressAudit.Enabled {
 		return nil
 	}
-	updates := make(chan string, 1)
+	updates := newProfileUpdates()
 	interval := o.cfg().Security.EgressAudit.Interval
 	if interval <= 0 {
 		interval = 30 * time.Second

@@ -9,6 +9,21 @@ import (
 	"singbox-watchdog/internal/consolehost"
 )
 
+func TestTUIHostDecision_PreservesLanguageOnRelaunch(t *testing.T) {
+	env := tuiHostEnv{WTPath: "wt.exe", ExePath: "watchdog.exe", Cwd: "."}
+	args := []string{"--lang=en", "run", "--config", "config.yaml"}
+	got, err := decideTUIHost(args, env)
+	if err != nil || !got.Relaunch {
+		t.Fatalf("expected relaunch with English selected, got %+v, %v", got, err)
+	}
+	if !reflect.DeepEqual(got.Args[len(got.Args)-len(args):], args) {
+		t.Fatalf("relaunch arguments do not end in %v: %v", args, got.Args)
+	}
+	if got, err := decideTUIHost([]string{"--lang", "en", "run", "--headless"}, env); err != nil || got.Relaunch {
+		t.Fatalf("headless run must not relaunch: %+v, %v", got, err)
+	}
+}
+
 func TestTUIHostDecision_SkipsNonInteractiveRuns(t *testing.T) {
 	env := tuiHostEnv{Mode: "auto", WTPath: `C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe`, ExePath: `C:\app\watchdog.exe`, Cwd: `C:\app`}
 	cases := [][]string{

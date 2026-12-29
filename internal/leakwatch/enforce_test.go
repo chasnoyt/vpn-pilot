@@ -136,6 +136,24 @@ func TestEvict_RefusesWhileTheSystemProxyPublishesADoor(t *testing.T) {
 // tells it to; when we cannot read that setting, we cannot know the eviction
 // would stick, and fighting an application blind is the failure mode the guard
 // was added to prevent.
+func TestEvict_RequiresAllProxiesAtPilot(t *testing.T) {
+	for _, server := range []string{
+		"proxy.example:3067",
+		"http=localhost:3067;https=localhost:3167",
+		"http=localhost:3067;https=proxy.example:3067",
+	} {
+		var closed []Socket
+		g := evictingGuard(append(healthyRows(), estabRow(52000, 3167, pidChrome)), nil, &closed, nil)
+		g.sysProxy = func() (discover.WinINETProxy, bool) {
+			return discover.WinINETProxy{Enable: true, Server: server}, true
+		}
+		g.sweep(testDoors, testSeats)
+		if len(closed) != 0 {
+			t.Errorf("evicted a connection with system proxy %q outside the pilot", server)
+		}
+	}
+}
+
 func TestEvict_RefusesWhileTheSystemProxyIsUnreadable(t *testing.T) {
 	var alerts []events.ConfigFinding
 	var closed []Socket

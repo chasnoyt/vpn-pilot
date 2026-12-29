@@ -59,6 +59,15 @@ func newRecoverer(t *testing.T, stub *psStub, opts Options) *Recoverer {
 	return r
 }
 
+func TestRunRefusesWhenWatchdogLookupFails(t *testing.T) {
+	stub := &psStub{t: t, statuses: map[string]string{"adapter": "Disconnected"}}
+	r := newRecoverer(t, stub, Options{TUNIface: "adapter"})
+	r.pidsFn = func(context.Context, string) ([]int, error) { return nil, errors.New("snapshot failed") }
+	if _, err := r.Run(t.Context()); err == nil || len(stub.calls) != 0 {
+		t.Fatalf("failed watchdog lookup allowed %d recovery commands", len(stub.calls))
+	}
+}
+
 func TestRunRefusesWhileWatchdogAlive(t *testing.T) {
 	stub := &psStub{t: t}
 	r := newRecoverer(t, stub, Options{})
@@ -126,6 +135,52 @@ func TestJournalSweepSkipsEnableWhenAlreadyUp(t *testing.T) {
 	}
 	if left, _ := journal.ReadUnmatched(jpath); len(left) != 0 {
 		t.Fatalf("journal must converge, left=%+v", left)
+	}
+}
+
+func TestSweepPreservesUnresolvedRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		dryRun bool
+		status string
+	}{
+		{"preview-up", true, "Up"},
+		{"lookup-failed", false, ""},
+		{"enable-failed", false, "Disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := Options{JournalPath: filepath.Join(dir, "journal.jsonl"), LockPath: filepath.Join(dir, "lock"), DryRun: tc.dryRun}
+			if err := journal.New(opts.JournalPath).Append(journal.OpAdapterDisable, "adapter", nil); err != nil {
+				t.Fatal(err)
+			}
+			lock, _ := json.Marshal(wintunguard.LockInfo{Schema: 1, AdapterName: "adapter"})
+			if err := os.WriteFile(opts.LockPath, lock, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r := newRecoverer(t, &psStub{t: t}, opts)
+			r.psFn = func(_ context.Context, cmd string) (string, error) {
+				if tc.status != "" && strings.Contains(cmd, "Get-NetAdapter") {
+					return tc.status, nil
+				}
+				return "", errors.New("command failed")
+			}
+			rep, err := r.Run(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if left, err := journal.ReadUnmatched(opts.JournalPath); err != nil || len(left) != 1 {
+				t.Error("sweep consumed the pending journal record")
+			}
+			if _, err := os.Stat(opts.LockPath); err != nil {
+				t.Error("sweep removed the recovery lock")
+			}
+			for _, action := range rep.Actions {
+				if action.Done {
+					t.Errorf("unexpected completion: %s", action.Kind)
+				}
+			}
+		})
 	}
 }
 
@@ -236,6 +291,17 @@ func TestStaleTUNSweepLeavesUpAdapterAlone(t *testing.T) {
 	}
 	if len(rep.Actions) != 0 {
 		t.Fatalf("report: %+v", rep.Actions)
+	}
+}
+
+func TestStaleTUNNeedsAVisibleAdapter(t *testing.T) {
+	for _, status := range []string{"", "Absent"} {
+		stub := &psStub{t: t, statuses: map[string]string{"adapter": status}}
+		r := newRecoverer(t, stub, Options{TUNIface: "adapter"})
+		rep, err := r.Run(t.Context())
+		if err != nil || len(rep.Actions) != 0 || len(stub.calls) != 1 {
+			t.Errorf("status %q triggered %d actions, err=%v", status, len(rep.Actions), err)
+		}
 	}
 }
 

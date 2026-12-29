@@ -1,8 +1,10 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -476,6 +478,82 @@ func TestArbitration_FullVPNClient_NeverRestarted(t *testing.T) {
 		t.Fatalf("client-owned route must never trigger restart, got %T", cmd)
 	default:
 	}
+}
+
+// noRestartQueued fails the test when the arbiter enqueued any command.
+func noRestartQueued(t *testing.T, cmds *events.Commands, why string) {
+	t.Helper()
+	select {
+	case cmd := <-cmds.In:
+		t.Fatalf("%s, got %T", why, cmd)
+	default:
+	}
+}
+
+// During a long Wi-Fi outage the arbiter used to restart sing-box every 5 min
+// ("unknown owner \"\""), tearing the tunnels down each time. Offline ticks
+// must neither act nor count toward the streak, and the pause is logged once.
+func TestArbitration_NoUplink_PausesAndStartsAfreshWhenItReturns(t *testing.T) {
+	cfg := arbiterCfg(t, config.RouteArbitrationActive, false)
+	bus := events.NewBus()
+	defer drainBus(bus)()
+	cmds := events.NewCommands()
+	var logBuf bytes.Buffer
+	o := New(cfg, bus, cmds, zerolog.New(&logBuf))
+	gate := newFakeUplink()
+	o.SetUplinkGate(gate)
+	gate.set(true)
+
+	snap := arbiterTestSnap(arbTUN, "Wi-Fi")
+	status := unknownOwnerRouteStatus()
+	state := newOwnershipMonitorState()
+
+	for i := 0; i < 6; i++ {
+		o.arbitrate(context.Background(), "default", status, snap, state)
+	}
+	noRestartQueued(t, cmds, "no restart while the uplink is offline")
+	if n := strings.Count(logBuf.String(), "route arbitration: paused"); n != 1 {
+		t.Fatalf("pause must be logged once per outage, got %d:\n%s", n, logBuf.String())
+	}
+
+	gate.set(false)
+	for i := 0; i < 2; i++ {
+		o.arbitrate(context.Background(), "default", status, snap, state)
+	}
+	noRestartQueued(t, cmds, "offline ticks must not count toward the streak")
+	o.arbitrate(context.Background(), "default", status, snap, state)
+	select {
+	case cmd := <-cmds.In:
+		if _, ok := cmd.(events.CmdRestart); !ok {
+			t.Fatalf("want CmdRestart, got %T", cmd)
+		}
+	default:
+		t.Fatal("expected CmdRestart at the third online tick")
+	}
+}
+
+// No adapter holds a default route (the gateway is gone, whatever the uplink
+// gate says): nothing to reclaim from, so no restart.
+func TestArbitration_NoDefaultRouteHolder_NoRestart(t *testing.T) {
+	cfg := arbiterCfg(t, config.RouteArbitrationActive, false)
+	bus := events.NewBus()
+	defer drainBus(bus)()
+	cmds := events.NewCommands()
+	o := New(cfg, bus, cmds, zerolog.Nop())
+
+	snap := arbiterTestSnap(arbTUN, "Wi-Fi")
+	snap.DefaultRoutes = nil
+	status := ownershipStatus{routeFindings: []events.ConfigFinding{{
+		Level:   routediag.LevelWarn,
+		Field:   "routes.default",
+		Message: "default route owner is unknown",
+	}}}
+	state := newOwnershipMonitorState()
+
+	for i := 0; i < 5; i++ {
+		o.arbitrate(context.Background(), "default", status, snap, state)
+	}
+	noRestartQueued(t, cmds, "no default-route holder must suppress restart")
 }
 
 func TestArbitration_UnknownOwner_PassiveNoRestart(t *testing.T) {

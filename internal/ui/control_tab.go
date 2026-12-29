@@ -126,7 +126,7 @@ func (m model) renderControlOwnerSnapshot(width int) string {
 	if guardLine := renderKaringGuardLine(detectKaringGuardState(m.cfg, m.activeProfile), width); guardLine != "" {
 		lines = append(lines, guardLine)
 	}
-	if egressLine := renderEgressLine(m.egress, expectIPv6InTun(m.cfg), width); egressLine != "" {
+	if egressLine := renderEgressLine(m.egress, m.cfg.TUNCarriesIPv6(), width); egressLine != "" {
 		lines = append(lines, egressLine)
 	}
 	routes := sortedOwnerRoutes(controlSnapshotOwnerRoutes(m.controlSnapshot))
@@ -967,4 +967,46 @@ func vpnRelevantPorts(ports []discover.Port) []discover.Port {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Port < out[j].Port })
 	return out
+}
+
+func styleOwnerSnapshotRoute(line, severity string) string {
+	switch severity {
+	case "ok":
+		return stStyleOK.Render(line)
+	case "warn":
+		return lvlWarnStyle.Render(line)
+	case "dim":
+		return dimStyle.Render(line)
+	default:
+		return line
+	}
+}
+
+func styleOwnerSnapshotRouteByAction(line, action, fallbackSeverity string) string {
+	switch {
+	case strings.HasPrefix(action, "OK:"):
+		return stStyleOK.Render(line)
+	case strings.HasPrefix(action, "FIX:"):
+		return lvlWarnStyle.Render(line)
+	default:
+		return styleOwnerSnapshotRoute(line, fallbackSeverity)
+	}
+}
+
+func ownerSnapshotIssueActionWidths(innerW int) (int, int) {
+	fixedW := 78
+	remaining := maxInt(18, innerW-fixedW)
+	issueW := (remaining * 9) / 20
+	if issueW < 22 {
+		issueW = 22
+	}
+	actionW := remaining - issueW
+	if actionW < 28 {
+		actionW = 28
+		issueW = remaining - actionW
+		if issueW < 18 {
+			issueW = 18
+		}
+	}
+	return issueW, actionW
 }

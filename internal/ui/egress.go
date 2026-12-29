@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"singbox-watchdog/internal/config"
 	"singbox-watchdog/internal/events"
 )
 
@@ -90,7 +89,7 @@ func egressAgeSuffix(at time.Time) string {
 // one runtime alert, "runtime.egress.failing" (orchestrator/egress_alarm.go),
 // in the attention queue; per-host detail stays in the Connections panel.
 func (m model) egressHealthLine(width int) string {
-	return egressHealthLineFor(m.egress, expectIPv6InTun(m.cfg), width)
+	return egressHealthLineFor(m.egress, m.cfg.TUNCarriesIPv6(), width)
 }
 
 func egressHealthLineFor(eg events.EgressInfo, ipv6Configured bool, width int) string {
@@ -130,23 +129,4 @@ func directEgressLineBody(info events.DirectEgressInfo) string {
 		body += "  · canary " + info.Host
 	}
 	return body + egressAgeSuffix(info.At)
-}
-
-// expectIPv6InTun mirrors orchestrator.expectIPv6InTun for the UI side: did
-// the user wire IPv6 into sing-box's TUN inbound? Currently sing-box auto
-// generator does not emit IPv6 by default; only an override or a manual JSON
-// can opt in. The check is best-effort: a positive answer suppresses the
-// IPv6 leak indicator on a benign IPv6 address visible through TUN.
-func expectIPv6InTun(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	for _, in := range cfg.SingBox.Overrides.ExtraInbounds {
-		if t, _ := in["type"].(string); t == "tun" {
-			if v, ok := in["inet6_address"]; ok && v != nil && fmt.Sprint(v) != "" {
-				return true
-			}
-		}
-	}
-	return false
 }

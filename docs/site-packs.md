@@ -7,6 +7,7 @@ A site pack supplies deployment-specific values for optional scripts. Copy [site
 | Site data | Consumers |
 | --- | --- |
 | `corp_dns_server`, `corp_test_name` | Optional OpenVPN recovery, `scripts/dev-recover-openvpn.ps1` |
+| `ui_language` | Default interface language of a local build, `en` or `ru`. Without it the build is English. |
 | `build_simplewall_hook` | Optional script called after a developer build |
 | `doctor_bridge_task_name`, `doctor_bridge_task_path`, `doctor_bridge_log_dir`, `doctor_bridge_daemonctl` | Diagnostics for an optional external bridge. Log paths can use Windows environment variables such as `%LOCALAPPDATA%`. |
 | `denylist.txt` | Optional source checks, one sensitive literal per line |

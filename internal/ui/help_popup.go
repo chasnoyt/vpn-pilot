@@ -62,6 +62,7 @@ func helpContent(tab dashboardTab) (string, []helpSection) {
 			title: "Misc",
 			items: []helpKey{
 				{"?", "open this help"},
+				{"--lang en|ru", "choose the interface language at launch"},
 				{"F12", "performance panel"},
 				{"q / ctrl+c", "quit"},
 			},

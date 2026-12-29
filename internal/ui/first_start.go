@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"singbox-watchdog/internal/config"
+	"singbox-watchdog/internal/i18n"
 )
 
 type firstStartDoneMsg struct {
@@ -130,14 +131,14 @@ func renderFirstStartScreen(width, height int, alerts []StartupAlert, rows []sys
 	}
 	cardW := minInt(88, maxInt(44, width-10))
 	lines := []string{
-		statusTitleStyle.Render("Первичный запуск"),
-		dimStyle.Render("config.yaml пустой, поэтому сейчас можно подготовить автопоиск VPN-клиентов."),
+		statusTitleStyle.Render(i18n.Text("Первичный запуск", "First-time setup")),
+		dimStyle.Render(i18n.Text("config.yaml пустой, поэтому сейчас можно подготовить автопоиск VPN-клиентов.", "Add VPN clients to your empty config.yaml.")),
 		"",
-		stStyleOK.Render("1. Запустите и подключите(!) те VPN-клиенты, которые хотите добавить."),
-		stStyleOK.Render("2. Отметьте найденных клиентов и нажмите Enter."),
+		stStyleOK.Render(i18n.Text("1. Запустите и подключите(!) те VPN-клиенты, которые хотите добавить.", "1. Start and connect the VPN clients you want to add.")),
+		stStyleOK.Render(i18n.Text("2. Отметьте найденных клиентов и нажмите Enter.", "2. Select the detected clients and press Enter.")),
 		"",
-		dimStyle.Render("Для proxy-клиентов: клиентский TUN выключен, локальный proxy-порт включен."),
-		dimStyle.Render("Порт берется из найденного listener или из пресета клиента."),
+		dimStyle.Render(i18n.Text("Для proxy-клиентов: клиентский TUN выключен, локальный proxy-порт включен.", "For proxy clients, turn off their TUN and enable their local proxy port.")),
+		dimStyle.Render(i18n.Text("Порт берется из найденного listener или из пресета клиента.", "The port comes from the detected listener or the client preset.")),
 		"",
 		renderFirstStartChoices(rows, selected, focus, scanning, spin),
 		"",
@@ -155,7 +156,7 @@ func renderFirstStartChoices(rows []systemClientRow, selected map[string]bool, f
 		if scanning {
 			return renderFirstStartScanLoader(spin)
 		}
-		return lvlWarnStyle.Render("Пока не вижу известных VPN-клиентов. Можно продолжить и настроить позже через [w].")
+		return lvlWarnStyle.Render(i18n.Text("Пока не вижу известных VPN-клиентов. Можно продолжить и настроить позже через [w].", "No supported VPN clients detected. Continue now and set them up later in Advanced Wizard [w]."))
 	}
 	var lines []string
 	for i, row := range rows {
@@ -179,7 +180,7 @@ func renderFirstStartChoices(rows []systemClientRow, selected map[string]bool, f
 		lines = append(lines, line)
 	}
 	if len(lines) == 0 {
-		return dimStyle.Render("Известных клиентов пока нет.")
+		return dimStyle.Render(i18n.Text("Известных клиентов пока нет.", "No supported clients detected yet."))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -189,7 +190,7 @@ func renderFirstStartScanLoader(spin string) string {
 		spin = "..."
 	}
 	return stStyleWarn.Render(spin+" scanning VPN clients") + "\n" +
-		dimStyle.Render("Проверяю адаптеры, локальные proxy-порты и известные клиенты...")
+		dimStyle.Render(i18n.Text("Проверяю адаптеры, локальные proxy-порты и известные клиенты...", "Scanning adapters, local proxy ports, and supported clients..."))
 }
 
 func firstStartStatusText(row systemClientRow) string {
