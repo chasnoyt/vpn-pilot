@@ -37,7 +37,7 @@ func TestFindLink(t *testing.T) {
 		{"interface down", []winnet.IfRow2{{Alias: "Wi-Fi", IfIndex: 23, IfType: 71}}, []winnet.Route{defaultRoute(23, "172.20.10.1", 0)}, ""},
 		{"admin down", []winnet.IfRow2{{Alias: "Wi-Fi", IfIndex: 23, IfType: 71, OperStatusUp: true, AdminDown: true}}, []winnet.Route{defaultRoute(23, "172.20.10.1", 0)}, ""},
 		{"only the TUN", []winnet.IfRow2{tun}, []winnet.Route{defaultRoute(67, "172.19.0.1", 0)}, ""},
-		{"only an excluded VPN adapter", []winnet.IfRow2{cisco}, []winnet.Route{defaultRoute(5, "10.105.0.1", 0)}, ""},
+		{"only an excluded VPN adapter", []winnet.IfRow2{cisco}, []winnet.Route{defaultRoute(5, "198.51.100.1", 0)}, ""},
 		{"prop-virtual not configured anywhere", []winnet.IfRow2{{Alias: "Yggdrasil", IfIndex: 57, IfType: 53, OperStatusUp: true}}, []winnet.Route{defaultRoute(57, "10.0.0.1", 0)}, ""},
 		{"exclusion is exact, not substring", []winnet.IfRow2{{Alias: "Ethernet 20", IfIndex: 8, IfType: 6, OperStatusUp: true}}, []winnet.Route{defaultRoute(8, "192.168.1.1", 0)}, "Ethernet 20"},
 		{"lowest metric wins", []winnet.IfRow2{wifi, {Alias: "Ethernet", IfIndex: 9, IfType: 6, OperStatusUp: true}},

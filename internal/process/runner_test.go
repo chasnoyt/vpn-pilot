@@ -1143,10 +1143,10 @@ func TestOutboundDialFailureFilter_Classifies(t *testing.T) {
 		},
 		{
 			name:      "no such network interface -> no_iface",
-			msg:       "\x1b[31mERROR\x1b[0m[148285] [3897684077 20ms] connection: open outbound connection: dial tcp 10.104.64.16:80: route ip+net : no such network interface",
+			msg:       "\x1b[31mERROR\x1b[0m[148285] [3897684077 20ms] connection: open outbound connection: dial tcp 198.51.100.16:80: route ip+net : no such network interface",
 			wantOK:    true,
 			wantClass: "no_iface",
-			wantDest:  "10.104.64.16:80",
+			wantDest:  "198.51.100.16:80",
 		},
 		{
 			name:      "non-loopback refused -> refused",
