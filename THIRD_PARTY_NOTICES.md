@@ -76,7 +76,7 @@ consent.
 | OpenVPN GUI / service | GPLv2 | User-installed tunnel client. |
 | AmneziaWG | GPLv3 | User-installed tunnel client. |
 | Cisco Secure Client / AnyConnect | Proprietary (Cisco EULA) | User-installed tunnel client. |
-| nssm (optional service wrapper) | Public Domain | Fetched by `scripts/install-codex-tools.ps1` when service install is used. |
+| nssm (optional service wrapper) | Public Domain | Not included. Install it from https://nssm.cc/ to run VPN Pilot as a Windows service. |
 
 ---
 
