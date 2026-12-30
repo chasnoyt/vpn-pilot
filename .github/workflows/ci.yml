@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
+          fetch-depth: 0          # the version check compares with the previous push
           persist-credentials: false
 
       # The toolchain is pinned in go.mod (B127); CI installs exactly that
@@ -111,3 +112,11 @@ jobs:
           }
           if ($bad) { throw "$bad parse failure(s)" }
           Write-Host "$($files.Count) script(s) parse cleanly"
+
+      # A release call passes a commit and has nothing to compare it with.
+      - name: VERSION goes up with the program
+        if: ${{ !cancelled() && !inputs.commit }}
+        shell: pwsh
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: python scripts/version-check.py $env:BASE
